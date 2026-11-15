@@ -20,6 +20,7 @@ Code map: [docs/salary-code-map.md](../../docs/salary-code-map.md) — every fun
 | `advance_recovery.py` | Employee advance instalments on the slip | Payroll Entry flow |
 | `hr_journal.py` | JV Type / Document No on payroll journals | `doc_events` |
 | `onboarding.py` | A company's own salary sheet → components, structure, first assignments | `bench execute` |
+| `payroll_dashboard.py` | The Payroll dashboard on top of the stock Payroll workspace: net / gross / deductions / SSF + tax for a BS month or fiscal year, trend by month, split by company / department / salary component, and who has no slip yet. Read-only; see `docs/payroll-dashboard.md` | `get_dashboard`, `get_menu` (whitelisted); page: `public/js/payroll_dashboard.js`, placed by `public/js/trade_workspace.js` |
 | `avinash_group_app/doctype/salary_assignment_upload/` | Salary Assignment Upload: an Excel sheet (one row per person, one column per allowance, pre-filled from the current assignment) → one submitted Salary Structure Assignment per row, each row checked by the assignment's own validate first | form: Download Template / attach; `download_template` (whitelisted) |
 
 Report: **Salary Tax and SSF Deposit** (`avinash_group_app/report/salary_tax_and_ssf_deposit/`) — one BS month's SSF (31%), SST and remuneration tax to deposit, with deadlines.

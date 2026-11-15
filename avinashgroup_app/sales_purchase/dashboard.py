@@ -227,6 +227,15 @@ def _between(doctype, start, end, field="posting_date"):
 # Period
 # ---------------------------------------------------------------------------
 
+# Short BS month names for chart axes. Cutting the names to three letters makes
+# Ashadh and Ashwin both "Ash", so Ashadh is written "Asar", as it is spoken.
+BS_MONTH_SHORT = ("Bai", "Jes", "Asar", "Shr", "Bha", "Ash", "Kar", "Man", "Pou", "Mag", "Fal", "Cha")
+
+
+def _short_month(month):
+	return BS_MONTH_SHORT[month - 1]
+
+
 def _step_month(year, month, delta):
 	index = year * 12 + (month - 1) + delta
 	return index // 12, index % 12 + 1
@@ -402,6 +411,17 @@ def _trend(cfg, scope, window):
 	"""
 	now = _daily(cfg, scope, window["start"], window["end"])
 	before = _daily(cfg, scope, window["prev_start"], window["prev_end"])
+	return _buckets(now, before, window)
+
+
+def _buckets(now, before, window):
+	"""Lay per-day totals onto the chart's columns: BS days of the month, or
+	BS months of the fiscal year, with the previous window under each.
+
+	`now` / `before` map "YYYY-MM-DD" → (amount, document count) for the window
+	and the window before it. Shared with the Accounting dashboard
+	(accounting/accounting_dashboard.py).
+	"""
 	date_today = getdate(today())
 
 	if window["kind"] == "month":
@@ -447,7 +467,7 @@ def _trend(cfg, scope, window):
 		value, bills = now_months.get((ky, km), (0.0, 0))
 		buckets.append(
 			{
-				"label": get_bs_month_name(km)[:3],
+				"label": _short_month(km),
 				"full_label": f"{get_bs_month_name(km)} {ky}",
 				"value": value,
 				"bills": bills,

@@ -22,8 +22,8 @@ The Selling and Buying dashboards shown at the top of the stock **Selling**
   Strict user permissions is off, so a branch-restricted user also sees bills
   with no branch set — same as their Sales Invoice list.
 - Cards for a doctype the user cannot read are left out; reports the user's
-  role cannot open are not listed. A chosen report runs inside the dashboard
-  as the real report page (in a frame), so its own permission checks apply.
+  role cannot open are not listed. A chosen report opens in a new tab as the
+  real report page, so its own permission checks apply.
 
 ## Deliberately not here
 

@@ -631,7 +631,7 @@
 				const bar = shown ? `<path class="bar" d="${bar_path(x0, y(0), y(shown), barw, 4)}"/>` : "";
 				const label = i % every === 0 || i === b.length - 1
 					? `<text x="${cx(i)}" y="${H - 8}" class="tick" text-anchor="middle">${esc(x.label)}</text>` : "";
-				return `<g class="col ${x.future ? "is-future" : ""}" data-i="${i}" tabindex="0" aria-label="${esc(x.full_label || x.label)}: ${esc(money(v))}">
+				return `<g class="col ${x.future ? "is-future" : ""} ${x.selected ? "is-selected" : ""}" data-i="${i}" tabindex="0" aria-label="${esc(x.full_label || x.label)}: ${esc(money(v))}">
 					<rect class="hover-band" x="${L + i * bw}" y="${T}" width="${bw}" height="${plot_h}"/>${bar}${label}
 					${x.before != null ? `<circle class="dot" cx="${cx(i)}" cy="${y(x.before)}" r="4"/>` : ""}
 					<rect class="hit" x="${L + i * bw}" y="${T}" width="${bw}" height="${plot_h + B}"/></g>`;
@@ -669,5 +669,7 @@
 		mount(container, opts) {
 			return new TradeDashboard(container, opts);
 		},
+		// Shared with payroll_dashboard.js, which uses the same look and chart.
+		helpers: { esc, num, money, compact, icon, delta, delta_chip, trend_svg },
 	};
 })();

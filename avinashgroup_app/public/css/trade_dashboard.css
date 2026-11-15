@@ -1,4 +1,5 @@
-/* Selling / Buying dashboard (public/js/trade_dashboard.js).
+/* Selling / Buying dashboard (public/js/trade_dashboard.js), also used by the
+   Payroll, Accounting and Stock dashboards (accent per .mode-*).
    Built on Frappe's theme variables (--card-bg, --text-color, --border-color…)
    so the light and dark desk themes both work. Fixed here: the side accent
    (selling blue, buying violet), the branch series colours and the status
@@ -26,6 +27,9 @@
 	container: tdb / inline-size;
 }
 .tdb.mode-buying { --tdb-accent: #6250d6; }
+.tdb.mode-payroll { --tdb-accent: #0f8a7a; }
+.tdb.mode-accounting { --tdb-accent: #c2560e; }
+.tdb.mode-stock { --tdb-accent: #4f7a12; }
 [data-theme="dark"] .tdb {
 	--tdb-accent: #3987e5;
 	--tdb-prev: #77766f;
@@ -37,6 +41,9 @@
 	--c-none: #5c5b56;
 }
 [data-theme="dark"] .tdb.mode-buying { --tdb-accent: #9085e9; }
+[data-theme="dark"] .tdb.mode-payroll { --tdb-accent: #2fb3a0; }
+[data-theme="dark"] .tdb.mode-accounting { --tdb-accent: #f0904f; }
+[data-theme="dark"] .tdb.mode-stock { --tdb-accent: #9bc65a; }
 .tdb a { text-decoration: none; }
 .tdb-icon { width: 18px; height: 18px; flex: none; }
 .tdb-flip { transform: rotate(180deg); }
@@ -275,6 +282,8 @@
 .tdb-chart .base { stroke: var(--gray-400, #c3c2b7); stroke-width: 1; }
 .tdb-chart .tick { font-size: 11px; fill: var(--tdb-muted); font-variant-numeric: tabular-nums; }
 .tdb-chart .bar { fill: var(--tdb-accent); transition: opacity .1s; }
+/* Payroll trend: the chosen month stays full colour, the other months fade. */
+.tdb-chart.has-selected .col:not(.is-selected) .bar { opacity: .45; }
 .tdb-chart .prev { fill: none; stroke: var(--tdb-prev); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .tdb-chart .dot { fill: var(--tdb-prev); stroke: var(--card-bg); stroke-width: 2; opacity: 0; }
 .tdb-chart .hover-band { fill: transparent; }
@@ -453,6 +462,24 @@
 @container tdb (max-width: 760px) {
 	.tdb-reports .tdb-search { max-width: none; width: 100%; }
 }
+
+/* ------------------------------------------------------------ payroll status list */
+.tdb-status { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tdb-status li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tdb-status li span { color: var(--tdb-muted); }
+.tdb-status li b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.tdb-status li.is-warn b { color: var(--tdb-bad); }
+.tdb-status li.is-ok b { color: var(--tdb-good); }
+.tdb-status li small { color: var(--tdb-muted); font-size: 11.5px; }
+/* Accounting balances: the per-account list under the two totals. */
+.tdb-status-small { gap: 7px; }
+.tdb-status-small li span { color: var(--text-color); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tdb-status-small li b { font-size: 13px; }
+.tdb-sub-head {
+	margin: 16px 0 8px; font-size: 11.5px; font-weight: 650; letter-spacing: .06em;
+	text-transform: uppercase; color: var(--tdb-muted);
+}
+.tdb-note { margin: 10px 0 0; font-size: 12px; color: var(--tdb-muted); }
 
 /* ------------------------------------------------------------ on the stock workspace */
 .trade-workspace-dashboard { margin-bottom: 8px; }

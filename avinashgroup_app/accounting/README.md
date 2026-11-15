@@ -1,0 +1,20 @@
+# accounting
+
+The Accounting dashboard shown at the top of the stock **Accounting** workspace
+(`/app/accounting`).
+
+## Entry points
+
+| What | Where |
+| --- | --- |
+| Data (whitelisted) | `accounting_dashboard.get_dashboard(company, branch, period, …)`, `accounting_dashboard.get_balances(company)` (cash and bank, second call), `accounting_dashboard.get_menu()` (reports list) |
+| Page script | `public/js/accounting_dashboard.js` (styles: `public/css/trade_dashboard.css`, `.mode-accounting`) |
+| Placement on the workspace | `public/js/trade_workspace.js`, loaded from `app_include_js` in `hooks.py` |
+
+Periods, company / branch scope and the trend's columns come from
+`sales_purchase/dashboard.py`; the page borrows the Selling / Buying chart and
+number helpers (`avinash_trade_dashboard.helpers`).
+
+No doctypes, no scheduled jobs, nothing writes. Answers are cached per user and
+filter: 5 min (month) / 30 min (fiscal year); balances 30 min. See
+`docs/accounting-dashboard.md`.
