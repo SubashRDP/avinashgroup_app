@@ -56,7 +56,7 @@ app_include_js = [
     # site. Must come AFTER sales_warehouse_common.js (defines _fetch_selling_wh).
     # 4.5 = 4.4 (POS logic) merged with 3.7 (credit banner rebuild). Both sides
     # changed this file, so the buster has to clear BOTH caches.
-    "/assets/avinashgroup_app/js/sales_invoice.js?v=4.8",
+    "/assets/avinashgroup_app/js/sales_invoice.js?v=4.9",
     # "Create > PDC Cheque" on submitted Sales / Purchase Invoices. Global for the
     # same reason as sales_invoice.js above. See pdc/lifecycle.py make_from_invoice.
     "/assets/avinashgroup_app/js/invoice_pdc.js?v=1.0",

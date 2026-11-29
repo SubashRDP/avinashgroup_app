@@ -822,9 +822,13 @@ function sync_pos_payment_amount(frm) {
  * is_pos is truthy — see sales_invoice.js Controller.set_pos_data — turning it
  * off just triggers a plain refresh, payments included).
  */
+// Grishma branches where Include Payment (POS) is allowed.
+// Keep in sync with the is_pos depends_on Property Setter.
+const POS_BRANCHES = ["GEPL-Branch-00001", "GEPL-Branch-00004"];
+
 function is_pos_eligible(frm) {
     return frm.doc.company === "Grishma Enterprises Pvt. Ltd."
-        && frm.doc.custom_branch === "GEPL-Branch-00001";
+        && POS_BRANCHES.includes(frm.doc.custom_branch);
 }
 
 function enforce_pos_scope(frm) {
