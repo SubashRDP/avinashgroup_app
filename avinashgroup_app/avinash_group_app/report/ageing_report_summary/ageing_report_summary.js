@@ -26,7 +26,9 @@ function ageing_set_default_accounts() {
 // item is in the dropdown's loaded list; otherwise it shows the id
 // (NGI-CUS-01203). This looks up the chosen items' names and puts them back,
 // so the filter shows "Rasmi Store" / the group's name.
-const AGEING_NAME_SOURCES = {
+// var, not const: this file and the other Ageing report file both declare it,
+// and both scripts load into the same page when you move between the reports.
+var AGEING_NAME_SOURCES = {
 	customer_group: ["Customer Group", "customer_group_name"],
 	supplier_group: ["Supplier Group", "supplier_group_name"],
 	party: null, // Customer or Supplier, from the Party Type filter
