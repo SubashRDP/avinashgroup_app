@@ -41,6 +41,11 @@ function set_party_account_from_party(frm, party_changed) {
 			if (!r.message || frm.doc.party !== party) return;
 			const accounts = r.message;
 			if (!party_changed && user_changed_party_account(frm, account_field, accounts)) return;
+			// The advance account was put in by the server on an earlier save, from a
+			// trade account. Leave it: on save the server keeps it while there is an
+			// Unallocated Amount, else puts back the bill's account. Putting the default
+			// back here would lose a hand-picked trade account when the default is not one.
+			if (!party_changed && frm.doc[account_field] === accounts.advance_account) return;
 
 			const account = accounts.default_account;
 			if (account && frm.doc[account_field] !== account) {
@@ -52,7 +57,7 @@ function set_party_account_from_party(frm, party_changed) {
 
 // True when the account now in the field was picked by the user: it is neither
 // the party's Default account nor its advance account (the advance account is
-// put there by the server on save). Same check as the server does on save.
+// put there by the server on save).
 function user_changed_party_account(frm, account_field, accounts) {
 	const current = frm.doc[account_field];
 	if (!current) return false;
