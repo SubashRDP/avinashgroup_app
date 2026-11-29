@@ -58,9 +58,11 @@ def apply_patch():
 
 
 def set_party_account_by_unallocated(doc, method=None):
-	"""Pick the party account of a draft Customer / Supplier Payment Entry on save.
+	"""Pick the party account of a Customer / Supplier Payment Entry on save and on submit.
 
-	Runs after core validate, so doc.unallocated_amount is up to date.
+	Runs after core validate, so doc.unallocated_amount is up to date. Must run on
+	submit too: the patched set_liability_account above puts the default account
+	back on every validate, and this puts the advance account in again.
 	Only when the Company has "Book Advance Payments in Separate Party Account" on.
 
 	Looks at the account in the field (filled by the form or changed by the user);
@@ -70,7 +72,8 @@ def set_party_account_by_unallocated(doc, method=None):
 	  default advance received / paid account)
 	- otherwise -> that account, booked as a normal payment
 	"""
-	if doc.docstatus != 0:
+	# validate runs on Save (docstatus 0) and Submit (docstatus 1), never on Cancel.
+	if doc.docstatus not in (0, 1):
 		return
 	if doc.party_type not in PARTY_TYPES or not doc.party or not doc.party_account_field:
 		return
