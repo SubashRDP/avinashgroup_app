@@ -45,16 +45,36 @@ def apply_patch():
 			msg for msg in frappe.local.message_log[messages_before:] if not msg.get("alert")
 		]
 
+		self.flags.advance_account_in_field = False
 		if self.party_type in PARTY_TYPES and chosen_account:
-			# The advance account in the field was put there by an earlier save, not by
-			# the user: go back to the default account so core's invoice checks pass.
-			# set_party_account_by_unallocated switches it again if still needed.
+			# The advance account in the field was put there by an earlier save, from a
+			# trade account: go back to a normal account so core's invoice checks pass,
+			# and remember it, so set_party_account_by_unallocated treats it as a trade
+			# account and switches it again if there is still an Unallocated Amount.
 			if chosen_account == get_party_advance_account(self.party_type, self.party, self.company):
-				chosen_account = get_party_account(self.party_type, self.party, self.company)
+				chosen_account = account_before_advance(self)
+				self.flags.advance_account_in_field = True
 			self.set(self.party_account_field, chosen_account)
 			self.party_account = chosen_account
 
 	PaymentEntry.set_liability_account = set_liability_account
+
+
+def account_before_advance(doc):
+	"""The normal account to put back in place of the advance account.
+
+	The account of the first tagged invoice (so core's invoice checks pass), else the
+	party's default account.
+	"""
+	invoice_account_field = {"Sales Invoice": "debit_to", "Purchase Invoice": "credit_to"}
+	for ref in doc.get("references") or []:
+		if ref.reference_doctype in invoice_account_field and ref.reference_name:
+			account = frappe.db.get_value(
+				ref.reference_doctype, ref.reference_name, invoice_account_field[ref.reference_doctype]
+			)
+			if account:
+				return account
+	return get_party_account(doc.party_type, doc.party, doc.company)
 
 
 def set_party_account_by_unallocated(doc, method=None):
@@ -66,7 +86,8 @@ def set_party_account_by_unallocated(doc, method=None):
 	Only when the Company has "Book Advance Payments in Separate Party Account" on.
 
 	Looks at the account in the field (filled by the form or changed by the user);
-	the party's advance account or an empty field counts as the default account.
+	an empty field counts as the default account; the advance account (from an earlier
+	save) counts as a trade account.
 	- that account is a trade account (TRADE_ACCOUNT_NUMBERS) and Unallocated
 	  Amount > 0 -> advance account (party's own, then party group's, then Company
 	  default advance received / paid account)
@@ -85,12 +106,18 @@ def set_party_account_by_unallocated(doc, method=None):
 	default_account = get_party_account(doc.party_type, doc.party, doc.company)
 	advance_account = get_party_advance_account(doc.party_type, doc.party, doc.company)
 
-	# The advance account here was put in by an earlier save: start again from the default.
-	if not current_account or current_account == advance_account:
+	# The patched set_liability_account has already replaced an advance account from an
+	# earlier save and set the flag; this covers a field that still holds it.
+	came_from_advance = bool(doc.flags.get("advance_account_in_field"))
+	if not current_account:
 		current_account = default_account
+	elif current_account == advance_account:
+		current_account = account_before_advance(doc)
+		came_from_advance = True
 
 	account_number = frappe.db.get_value("Account", current_account, "account_number") if current_account else None
-	is_trade_account = account_number in TRADE_ACCOUNT_NUMBERS[doc.party_type]
+	# The advance account only gets into the field from a trade account, so it counts as one.
+	is_trade_account = came_from_advance or account_number in TRADE_ACCOUNT_NUMBERS[doc.party_type]
 
 	if is_trade_account and doc.unallocated_amount > 0 and advance_account:
 		account = advance_account
