@@ -25,9 +25,9 @@ defaults.
     no entry here falls back to the group's Balaju office line. -#}
 {%- set letterheads = {
       'NGN': ['Regd. Office: Kathmandu-16, Balaju, Ph.: 01-4970416, E-mail: infongn@nepalgas.com.np',
-              'Branch: Mithila-9, Dhanusha, Simara, Bara, Ph.: 053-520150'],
-      'NGG': ['Regd. Office: Kathmandu-16, Balaju, Ph.: 01-4350416',
-              'Factory: Khairahani-9, Chitwan, Ph.: 056-583351, E-mail: info.ngg@nepalgas.com.np'],
+              'Ph.: 053-520150'],
+      'NGG': ['Regd. Office: Kathmandu-16, Balaju, Ph.: 01-4350416, E-mail: info.ngg@nepalgas.com.np',
+              'Factory: Khairahani-9, Chitwan, Ph.: 056-583351'],
       'NGK': ['Regd. Office: Kathmandu-16, Balaju, Ph.: 01-4970416, Factory: Baijanath-8, Banke',
               'Ph.: 9820103702, E-mail: info.ngk@nepalgas.com.np'],
       'GEPL': ['Regd. Office: Balaju - 16, Kathmandu',
@@ -35,6 +35,15 @@ defaults.
     } -%}
 {%- set addr_lines = letterheads.get(company.abbr,
       ['Balaju Industrial Estate, Balaju, Kathmandu, Nepal']) -%}
+{#- NGG, NGK and NGN print the same heading as Nepal Gas Invoice Overlay: the
+    document's branch goes at the start of the last address line ("Branch: X, ...",
+    or "Main Office: Balaju, ..." for Balaju). Other companies keep their fixed
+    letterhead. The Branch docname is a series id, the readable name is `branch`. -#}
+{%- set branch_name = '' -%}
+{%- if company.abbr in ('NGG', 'NGK', 'NGN') and doc.get('custom_branch') -%}
+{%- set branch_name = frappe.db.get_value('Branch', doc.custom_branch, 'branch') or '' -%}
+{%- endif -%}
+{%- set branch_label = 'Main Office' if branch_name == 'Balaju' else 'Branch' -%}
 
 {#- ------------------------------- data --------------------------------- -#}
 {#- Miti prints as yyyy-mm-dd, which is how it is already stored. Some records
@@ -155,7 +164,7 @@ defaults.
   <div class="glm-head">
     {%- if company_logo -%}<img class="logo" src="{{ company_logo }}" onerror="this.style.display='none'">{%- endif -%}
     <div class="cname">{{ doc.company }}</div>
-    <div class="caddr">{% for line in addr_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+    <div class="caddr">{% for line in addr_lines %}{% if loop.last and branch_name %}{{ branch_label }}: {{ branch_name }}{% if line %}, {% endif %}{% endif %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
     <div class="glm-copy">{{ copy_label }}</div>
     {%- if company_vat %}<div class="glm-vat">VAT No:{{ company_vat }}</div>{%- endif %}
   </div>
