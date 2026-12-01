@@ -169,10 +169,16 @@ def get_data(filters):
 	# Opening matches ERPNext General Ledger: everything before the From Date PLUS any
 	# opening-balance entries (is_opening = 'Yes') regardless of posting date. Those
 	# opening entries are excluded from the period debit/credit so they aren't counted twice.
+	# When Accounts Settings > "Ignore Is Opening check for reporting" is ticked, General
+	# Ledger leaves out every entry dated after the To Date, so opening does the same here.
+	opening_date_limit = ""
+	if frappe.db.get_single_value("Accounts Settings", "ignore_is_opening_check_for_reporting"):
+		opening_date_limit = " AND gle.posting_date <= %(to_date)s"
+
 	agg_rows = frappe.db.sql(f"""
 		SELECT
 			gle.party AS party,
-			COALESCE(SUM(CASE WHEN gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'
+			COALESCE(SUM(CASE WHEN (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'){opening_date_limit}
 			                  THEN gle.debit - gle.credit END), 0) AS opening,
 			COALESCE(SUM(CASE WHEN gle.posting_date BETWEEN %(from_date)s AND %(to_date)s
 			                   AND COALESCE(gle.is_opening, 'No') != 'Yes'

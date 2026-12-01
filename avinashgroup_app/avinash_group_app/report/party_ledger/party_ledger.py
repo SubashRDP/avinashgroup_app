@@ -597,6 +597,12 @@ def get_data(filters):
 	# opening-balance entries (is_opening = 'Yes') regardless of their posting date.
 	# Those opening entries are excluded from the period rows below so they are not
 	# counted/shown twice.
+	# When Accounts Settings > "Ignore Is Opening check for reporting" is ticked, General
+	# Ledger leaves out every entry dated after the To Date, so opening does the same here.
+	opening_date_limit = ""
+	if frappe.db.get_single_value("Accounts Settings", "ignore_is_opening_check_for_reporting"):
+		opening_date_limit = " AND gle.posting_date <= %(to_date)s"
+
 	# Grouped mode needs each party's own opening (GROUP BY party); otherwise one combined opening.
 	if grouped_mode:
 		opening_rows = frappe.db.sql(f"""
@@ -606,7 +612,7 @@ def get_data(filters):
 				COALESCE(SUM(gle.credit), 0) AS opening_credit
 			FROM `tabGL Entry` gle
 			WHERE {conditions}
-			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes')
+			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'){opening_date_limit}
 			GROUP BY gle.party
 		""", params, as_dict=True)
 		opening_by_party = {
@@ -620,7 +626,7 @@ def get_data(filters):
 				COALESCE(SUM(gle.credit), 0) AS opening_credit
 			FROM `tabGL Entry` gle
 			WHERE {conditions}
-			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes')
+			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'){opening_date_limit}
 		""", params, as_dict=True)
 
 		opening = opening_row[0] if opening_row else {}
