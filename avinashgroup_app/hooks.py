@@ -146,8 +146,9 @@ doctype_js = {
     "Salary Component": "public/js/salary_component.js",
     # "Move Staff to This Shift" on a rotational shift. See hr/shift_rotation.py.
     "Shift Type": "public/js/shift_type.js",
-    "Customer": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/customer_portal_access_button.js"],
-    "Supplier": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js"],
+    # party_report_buttons.js: View menu reports open with the party's company.
+    "Customer": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/customer_portal_access_button.js", "public/js/party_report_buttons.js"],
+    "Supplier": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/party_report_buttons.js"],
     "Item": "public/js/item_default_account.js",
     # New Bank-type Account → popup to create its Bank Account. See custom_code/bank_account_from_account.py.
     "Account": "public/js/account.js",
