@@ -16,6 +16,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
+from avinashgroup_app.utils.ledger_opening import opening_date_condition
+
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
@@ -231,10 +233,9 @@ def _cash_and_bank_accounts(company, code_filter):
 def _opening_balances(account_names, from_date, to_date, consider_pdc):
 	"""Returns {account: opening_balance} as (sum debit − sum credit).
 
-	Opening balance = everything posted before `from_date` PLUS any opening
-	entries (is_opening = 'Yes') that fall within the period. Opening entries
-	are always treated as part of the opening balance regardless of their
-	posting date, matching ERPNext's standard General Ledger behaviour."""
+	Opening balance = everything posted before `from_date` PLUS the opening
+	entries (is_opening = 'Yes'), matching ERPNext's standard General Ledger.
+	How late an opening entry may be dated is in utils/ledger_opening.py."""
 	if not account_names:
 		return {}
 	pdc_clause = "" if consider_pdc else "AND (is_pdc = 0 OR is_pdc IS NULL)"
@@ -243,10 +244,7 @@ def _opening_balances(account_names, from_date, to_date, consider_pdc):
 		    FROM `tabGL Entry`
 		    WHERE account IN %(accounts)s
 		      AND is_cancelled = 0
-		      AND (
-		            posting_date < %(from_date)s
-		            OR (is_opening = 'Yes' AND posting_date BETWEEN %(from_date)s AND %(to_date)s)
-		      )
+		      AND {opening_date_condition()}
 		      {pdc_clause if _gl_has_pdc_column() else ''}
 		    GROUP BY account""",
 		{"accounts": tuple(account_names), "from_date": from_date, "to_date": to_date},

@@ -45,6 +45,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate
 
+from avinashgroup_app.utils.ledger_opening import opening_date_condition
+
 # Format label -> (level, depth)
 FORMATS = {
 	"General Ledger - Summary": ("account", "summary"),
@@ -244,18 +246,8 @@ def _gl_balances(filters, accounts, period, by_party=False, opening_floor=None):
 	}
 
 	if period == "opening":
-		# An opening entry dated inside the period still belongs in the opening
-		# balance, hence the second branch.
-		date_clause = """
-			AND (
-				g.posting_date < %(from_date)s
-				OR (
-					g.is_opening = 'Yes'
-					AND g.posting_date >= %(from_date)s
-					AND g.posting_date <= %(to_date)s
-				)
-			)
-		"""
+		# An opening entry dated inside the period still belongs in the opening balance.
+		date_clause = "AND " + opening_date_condition("g")
 		if opening_floor:
 			params["floor"] = opening_floor
 			date_clause += " AND g.posting_date >= %(floor)s"

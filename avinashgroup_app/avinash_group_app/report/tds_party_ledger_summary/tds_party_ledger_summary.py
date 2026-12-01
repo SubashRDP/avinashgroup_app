@@ -22,6 +22,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate
 
+from avinashgroup_app.utils.ledger_opening import opening_date_condition
+
 NO_SUBLEDGER = "__no_subledger__"
 
 # Party doctype -> the field holding the display name
@@ -142,10 +144,7 @@ def _get_balances(filters, accounts, period):
 	}
 
 	if period == "opening":
-		date_clause = """
-			AND (g.posting_date < %(from_date)s
-			     OR (g.is_opening = 'Yes' AND g.posting_date <= %(to_date)s))
-		"""
+		date_clause = "AND " + opening_date_condition("g")
 	else:
 		date_clause = """
 			AND g.posting_date >= %(from_date)s

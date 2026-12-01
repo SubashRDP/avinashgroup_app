@@ -22,6 +22,8 @@ import nepali_datetime as nd
 from frappe import _
 from frappe.utils import add_to_date, flt, getdate, nowdate
 
+from avinashgroup_app.utils.ledger_opening import ignore_is_opening
+
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
@@ -199,7 +201,8 @@ def _gl_balances(company, from_date, to_date):
 	"""Opening (signed) + period debit / credit per account.
 
 	Opening follows ERPNext General Ledger: everything strictly before From Date
-	PLUS any is_opening='Yes' entry regardless of its date. Those opening entries
+	PLUS any is_opening='Yes' entry regardless of its date (up to To Date when
+	Accounts Settings ignores Is Opening). Those opening entries
 	are then excluded from the period debit / credit so nothing is double counted.
 
 	Performance notes (the original single CASE query took ~19s on a full company
@@ -236,14 +239,16 @@ def _gl_balances(company, from_date, to_date):
 
 	# Opening, part 2: is_opening entries dated on/after From Date (a small set;
 	# the pre-From-Date opening entries are already covered by part 1).
+	opening_limit = "AND gle.posting_date <= %(to_date)s" if ignore_is_opening() else ""
 	opening_on_after = frappe.db.sql(
-		"""
+		f"""
 		SELECT gle.account AS account, SUM(gle.debit - gle.credit) AS amount
 		FROM `tabGL Entry` gle FORCE INDEX (fin_stmt_agg_index)
 		WHERE gle.is_cancelled = 0
 			AND gle.company = %(company)s
 			AND gle.is_opening = 'Yes'
 			AND gle.posting_date >= %(from_date)s
+			{opening_limit}
 		GROUP BY gle.account
 		""",
 		params,

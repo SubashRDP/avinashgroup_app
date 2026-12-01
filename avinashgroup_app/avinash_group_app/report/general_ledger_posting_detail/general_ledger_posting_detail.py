@@ -32,6 +32,8 @@ from frappe import _
 from frappe.utils import cint, flt, getdate
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
+from avinashgroup_app.utils.ledger_opening import opening_date_condition
+
 # The doctypes worth ledgering, and where each keeps its subtype.
 #   doctype -> (field on the document, the doctype that field links to)
 # A None field means the subtype comes from somewhere else, or nowhere.
@@ -403,9 +405,9 @@ def _vehicle_postings(filters):
 def _vehicle_opening(filters, totals_out=None):
 	"""What each (account, vehicle) carried into the period.
 
-	The same rules as _opening_balances: opening entries inside the window are
-	opening, not movement, and an Income / Expense account starts afresh at the
-	fiscal year start -- which every vehicle account is.
+	The same rules as _opening_balances: opening entries are opening, not
+	movement, and an Income / Expense account starts afresh at the fiscal year
+	start -- which every vehicle account is.
 	"""
 	params = {"company": filters.company, "from_date": filters.from_date, "to_date": filters.to_date}
 	conditions = _vehicle_narrowing(filters, params)
@@ -413,9 +415,7 @@ def _vehicle_opening(filters, totals_out=None):
 	if cint(filters.get("show_opening_entries")):
 		dates = "p.posting_date < %(from_date)s"
 	else:
-		dates = """(p.posting_date < %(from_date)s
-			OR (IFNULL(p.is_opening, 'No') = 'Yes'
-			    AND p.posting_date BETWEEN %(from_date)s AND %(to_date)s))"""
+		dates = opening_date_condition("p")
 
 	floor = frappe.db.sql(
 		"""SELECT year_start_date FROM `tabFiscal Year`
@@ -1072,8 +1072,8 @@ def _opening_balances(filters, postings, totals_out=None):
 					frappe.db.sql_list(
 						"""SELECT DISTINCT account FROM `tabGL Entry`
 						   WHERE company = %(company)s AND is_cancelled = 0 AND party IN %(parties)s
-						     AND (posting_date < %(from_date)s
-						          OR (is_opening = 'Yes' AND posting_date <= %(to_date)s))""",
+						     AND """
+						+ opening_date_condition(),
 						{
 							"company": filters.company,
 							"parties": tuple(sorted(in_scope)),
@@ -1128,15 +1128,7 @@ def _opening_balances(filters, postings, totals_out=None):
 		# not matter: an opening entry states the position at the start of the
 		# period, not a movement within it.
 		params["to_date"] = filters.to_date
-		opening_dates = """
-			(
-				g.posting_date < %(from_date)s
-				OR (
-					g.is_opening = 'Yes'
-					AND g.posting_date BETWEEN %(from_date)s AND %(to_date)s
-				)
-			)
-		"""
+		opening_dates = opening_date_condition("g")
 		if cint(filters.get("show_opening_entries")):
 			opening_dates = "g.posting_date < %(from_date)s"
 

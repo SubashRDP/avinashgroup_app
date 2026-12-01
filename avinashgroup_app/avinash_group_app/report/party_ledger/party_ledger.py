@@ -10,6 +10,8 @@ from datetime import date, datetime
 from markupsafe import Markup
 import json
 
+from avinashgroup_app.utils.ledger_opening import opening_date_condition
+
 
 # Prefix of the GL Entry remark written for a cheque bounce reversal — see
 # avinashgroup_app/custom_code/payment_entry/cheque_bounce.py, which posts
@@ -597,11 +599,8 @@ def get_data(filters):
 	# opening-balance entries (is_opening = 'Yes') regardless of their posting date.
 	# Those opening entries are excluded from the period rows below so they are not
 	# counted/shown twice.
-	# When Accounts Settings > "Ignore Is Opening check for reporting" is ticked, General
-	# Ledger leaves out every entry dated after the To Date, so opening does the same here.
-	opening_date_limit = ""
-	if frappe.db.get_single_value("Accounts Settings", "ignore_is_opening_check_for_reporting"):
-		opening_date_limit = " AND gle.posting_date <= %(to_date)s"
+	# Accounts Settings > "Ignore Is Opening check for reporting" is followed too.
+	opening_dates = opening_date_condition("gle")
 
 	# Grouped mode needs each party's own opening (GROUP BY party); otherwise one combined opening.
 	if grouped_mode:
@@ -612,7 +611,7 @@ def get_data(filters):
 				COALESCE(SUM(gle.credit), 0) AS opening_credit
 			FROM `tabGL Entry` gle
 			WHERE {conditions}
-			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'){opening_date_limit}
+			  AND {opening_dates}
 			GROUP BY gle.party
 		""", params, as_dict=True)
 		opening_by_party = {
@@ -626,7 +625,7 @@ def get_data(filters):
 				COALESCE(SUM(gle.credit), 0) AS opening_credit
 			FROM `tabGL Entry` gle
 			WHERE {conditions}
-			  AND (gle.posting_date < %(from_date)s OR gle.is_opening = 'Yes'){opening_date_limit}
+			  AND {opening_dates}
 		""", params, as_dict=True)
 
 		opening = opening_row[0] if opening_row else {}
