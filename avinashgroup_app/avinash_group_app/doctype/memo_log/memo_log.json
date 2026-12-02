@@ -14,16 +14,18 @@
   "company_abbr",
   "column_break_top",
   "posting_date",
+  "posting_miti",
   "custom_created_by",
   "custom_department",
   "amended_from",
   "memo_section",
   "memo_title",
-  "memo_to",
-  "memo_from",
   "memo_cc",
   "column_break_memo",
+  "memo_to",
   "subject",
+  "column_break_memo2",
+  "memo_from",
   "text_above_section",
   "text_above",
   "table_section",
@@ -115,6 +117,12 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "posting_miti",
+   "fieldtype": "Data",
+   "label": "Miti",
+   "description": "Nepali date (BS). Fills itself from Date."
+  },
+  {
    "default": "__user",
    "fieldname": "custom_created_by",
    "fieldtype": "Link",
@@ -151,16 +159,6 @@
    "label": "Memo Heading"
   },
   {
-   "fieldname": "memo_to",
-   "fieldtype": "Data",
-   "label": "To"
-  },
-  {
-   "fieldname": "memo_from",
-   "fieldtype": "Data",
-   "label": "From"
-  },
-  {
    "fieldname": "memo_cc",
    "fieldtype": "Data",
    "label": "CC"
@@ -170,11 +168,25 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "memo_to",
+   "fieldtype": "Data",
+   "label": "To"
+  },
+  {
    "fieldname": "subject",
    "fieldtype": "Data",
    "label": "Subject",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_memo2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "memo_from",
+   "fieldtype": "Data",
+   "label": "From"
   },
   {
    "fieldname": "text_above_section",
@@ -257,7 +269,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-19 13:00:00.000000",
+ "modified": "2026-12-02 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Avinash Group App",
  "name": "Memo Log",

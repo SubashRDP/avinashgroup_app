@@ -162,3 +162,5 @@ avinashgroup_app.patches.memo_log_hide_approval_fields
 avinashgroup_app.patches.setup_special_holiday_allowance
 avinashgroup_app.patches.pay_on_a_30_day_month
 avinashgroup_app.patches.lc_standalone_cost_file
+avinashgroup_app.patches.memo_log_bs_miti
+avinashgroup_app.patches.memo_log_layout

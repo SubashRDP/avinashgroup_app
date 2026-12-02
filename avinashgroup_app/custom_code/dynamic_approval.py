@@ -1167,9 +1167,22 @@ def setup_workflow(config_name):
 	_ensure_email_templates()
 	_ensure_custom_fields(doctype, level_field, table_field)
 	_create_or_update_workflow(doctype, level_field)
+	_restore_memo_log_layout(doctype)
 
 	frappe.db.commit()
 	frappe.msgprint(_("Workflow setup complete for {0}").format(doctype), alert=True)
+
+def _restore_memo_log_layout(doctype):
+	"""_ensure_custom_fields puts Approval History back after amended_from and
+	un-hides the Approval Hierarchy table. Memo Log keeps the history at the
+	bottom and the hierarchy hidden, so put both back right away."""
+	if doctype != "Memo Log":
+		return
+	from avinashgroup_app.patches import memo_log_hide_approval_fields, memo_log_layout
+
+	memo_log_layout.execute()
+	memo_log_hide_approval_fields.execute()
+
 
 def _ensure_history_doctype():
 	doctype_name = "Dynamic Approval History"

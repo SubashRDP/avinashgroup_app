@@ -131,6 +131,8 @@ doctype_js = {
     "Request for Quotation": "public/js/buying_guide.js",
     "Purchase Order": ["public/js/purchase_order.js", "public/js/buying_guide.js"],
     "Supplier Quotation": ["public/js/back_to_material_request.js", "public/js/buying_guide.js"],
+    # memo_log_guide.js: the same kind of English / Nepali "Guide" for Memo Log
+    "Memo Log": "public/js/memo_log_guide.js",
     "Purchase Invoice": "public/js/pi.js",
     # Hold / Close / Cancel ask for a reason and save it in the "Reason" field.
     # See custom_code/sales_order_status_reason.py.
