@@ -706,7 +706,12 @@
 		return dialog;
 	}
 
-	window.avinashgroup_app.memo_log_guide = { open, render, pdf_html, GUIDE, STAGES };
+	window.avinashgroup_app.memo_log_guide = {
+		open, render, pdf_html, GUIDE, STAGES,
+		// shared with memo_template_guide.js (Document Template list), so both guides look the same
+		styles: { content: CONTENT_STYLE, screen: SCREEN_STYLE },
+		helpers: { esc, rich, digits, field, empty, grid, box, btn },
+	};
 
 	frappe.ui.form.on("Memo Log", {
 		refresh(frm) {

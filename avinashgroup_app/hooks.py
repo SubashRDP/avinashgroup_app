@@ -113,6 +113,9 @@ app_include_css = [
 doctype_list_js = {
     # List view shows the real status ("To Deliver and Bill") instead of ERPNext's "Overdue".
     "Sales Order": "public/js/sales_order_list.js",
+    # "Guide" on the list: make a memo template by duplicating "Memo".
+    # memo_log_guide.js first: the template guide uses its styles and drawings.
+    "Document Template": ["public/js/memo_log_guide.js", "public/js/memo_template_guide.js"],
 }
 
 doctype_js = {
