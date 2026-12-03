@@ -152,7 +152,7 @@ doctype_js = {
     # "Move Staff to This Shift" on a rotational shift. See hr/shift_rotation.py.
     "Shift Type": "public/js/shift_type.js",
     # party_report_buttons.js: View menu reports open with the party's company.
-    "Customer": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/customer_portal_access_button.js", "public/js/party_report_buttons.js"],
+    "Customer": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/customer_portal_access_button.js", "public/js/party_report_buttons.js", "public/js/customer_dashboard_balances.js"],
     "Supplier": ["public/js/party_duplicate_check.js", "public/js/party_default_account.js", "public/js/party_report_buttons.js"],
     "Item": "public/js/item_default_account.js",
     # New Bank-type Account → popup to create its Bank Account. See custom_code/bank_account_from_account.py.
@@ -624,6 +624,8 @@ _add_doc_event("Asset Category", "before_validate", "avinashgroup_app.fixed_asse
 # All three accounts must belong to the category's Tax Pool (Pool A vs Pool B look alike in the dropdown).
 _add_doc_event("Asset Category", "validate", "avinashgroup_app.fixed_assets.tax_pools.validate_pool_accounts")
 _add_doc_event("Asset Depreciation Schedule", "validate", "avinashgroup_app.fixed_assets.nepal_wdv.snap_rows_to_fiscal_year_end")
+# Customer Dashboard tab: Cylinder + Gas balances in place of Total Unpaid (adds to __onload.dashboard_info).
+_add_doc_event("Customer", "onload", "avinashgroup_app.custom_code.customer_dashboard_balances.add_cylinder_and_gas")
 regional_overrides = {
     "Nepal": {
         "erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_wdv_or_dd_depr_amount": "avinashgroup_app.fixed_assets.nepal_wdv.get_wdv_or_dd_depr_amount",
