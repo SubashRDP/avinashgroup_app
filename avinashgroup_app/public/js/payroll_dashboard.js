@@ -1,415 +1,121 @@
-// Payroll dashboard — one BS month (or fiscal year) of salary at a glance:
-// what it cost, how it splits, and who is still unpaid.
+// Payroll dashboard at the top of the stock Payroll workspace (/app/payroll),
+// built on board_kit.js so it looks and behaves like the CEO Dashboard.
+// Mounted by public/js/trade_workspace.js after board_kit.js is loaded.
+// Data: avinashgroup_app.payroll.payroll_dashboard.get_board (one answer per
+// fiscal-year pick, read through get_list so permissions apply).
 //
-// Mounted at the top of the stock Payroll workspace (/app/payroll) by
-// public/js/trade_workspace.js. Uses the Selling / Buying dashboard's look
-// (css/trade_dashboard.css, "tdb-" classes, teal accent via .mode-payroll) and
-// its chart and number helpers (avinash_trade_dashboard.helpers), so
-// trade_dashboard.js must be loaded first — trade_workspace.js does that.
-// Data: avinashgroup_app.payroll.payroll_dashboard.get_dashboard / get_menu.
+// Payroll runs once a month, so the gear has no Daily: a slip is dated by the
+// start of its period (start_date).
 //
-// Usage: avinash_payroll_dashboard.mount(element)
+// Rows (see payroll_dashboard.py):
+//   days  [start_date, co, gross, deductions, net, ssf_tax, slips, payout]
+//         payout = 0 for a regular slip, else 1 + index into payout_types
+//   emps  [co, employee]                    picked years
+//   depts [co, department, gross, people]   picked years, department -1 = none
+//   comps [co, section, component, amount]  picked years, section 0 earnings / 1 deductions
 
-(function () {
-	if (window.avinash_payroll_dashboard) return;
+window.avinash_payroll_dashboard = (function () {
+	"use strict";
 
-	const API = "avinashgroup_app.payroll.payroll_dashboard.";
-	const STORE_KEY = "payroll-dashboard";
+	const D_DATE = 0, D_CO = 1, D_GROSS = 2, D_DED = 3, D_NET = 4, D_TAX = 5, D_SLIPS = 6, D_PAYOUT = 7;
+	const TOP_DEPARTMENTS = 8;   // biggest departments by name, the rest as one row
+	const GRAINS = ["year", "quarter", "month"];
 
-	function store(patch) {
-		let state = {};
-		try {
-			state = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-			if (patch) localStorage.setItem(STORE_KEY, JSON.stringify(Object.assign(state, patch)));
-		} catch (e) {
-			// Storage can be blocked (private window); the page works without it.
+	function mount(el) {
+		const ok = (c) => (r) => c.co(r[D_CO]);
+		const okList = (c) => (r) => c.co(r[0]);
+		const noDate = () => null;
+
+		function totals(c) {
+			const t = { gross: 0, ded: 0, net: 0, tax: 0, slips: 0 };
+			for (const r of c.d.days) {
+				if (!c.inWin(r[D_DATE]) || !c.co(r[D_CO])) continue;
+				t.gross += r[D_GROSS]; t.ded += r[D_DED]; t.net += r[D_NET]; t.tax += r[D_TAX]; t.slips += r[D_SLIPS];
+			}
+			t.people = new Set(c.d.emps.filter(okList(c)).map((r) => r[1])).size;
+			return t;
 		}
-		return state;
+
+		// Biggest TOP_DEPARTMENTS, then "N other departments", then "No department".
+		function departments(c) {
+			const gross = c.group(c.d.depts, (r) => r[1], (r) => r[2], okList(c), noDate);
+			const people = c.group(c.d.depts, (r) => r[1], (r) => r[3], okList(c), noDate);
+			const row = (label, v, n, val) => ({
+				val, label, cur: v, sub: `${c.inr(n)} ${n === 1 ? __("person") : __("people")}`,
+				tipRows: [["", __("Gross pay"), c.esc(c.rs(v))], ["", __("People paid"), c.esc(c.num(n))]],
+			});
+			const named = [...gross].filter(([d, v]) => d >= 0 && v).sort((a, b) => b[1] - a[1]);
+			const out = named.slice(0, TOP_DEPARTMENTS).map(([d, v]) => row(c.d.dept_names[d], v, people.get(d), d));
+			const rest = named.slice(TOP_DEPARTMENTS);
+			if (rest.length) out.push(row(__("{0} other departments", [rest.length]), rest.reduce((a, [, v]) => a + v, 0), rest.reduce((a, [d]) => a + people.get(d), 0), "other"));
+			if (gross.get(-1)) out.push(row(__("No department"), gross.get(-1), people.get(-1), -1));
+			return out;
+		}
+
+		function components(c, section) {
+			const m = c.group(c.d.comps, (r) => r[2], (r) => r[3], (r) => c.co(r[0]) && r[1] === section, noDate);
+			return [...m].filter(([, v]) => v).map(([k, v]) => ({ val: k, label: c.d.comp_names[k], cur: v })).sort((a, b) => b.cur - a.cur);
+		}
+
+		function payouts(c) {
+			const net = c.group(c.d.days, (r) => r[D_PAYOUT], (r) => r[D_NET], (r) => r[D_PAYOUT] > 0 && c.co(r[D_CO]));
+			const slips = c.group(c.d.days, (r) => r[D_PAYOUT], (r) => r[D_SLIPS], (r) => r[D_PAYOUT] > 0 && c.co(r[D_CO]));
+			return [...net].filter(([, v]) => v).map(([p, v]) => ({
+				val: p, label: c.d.payout_types[p - 1], sub: c.cnt(slips.get(p), "slip"), cur: v,
+				tipRows: [["", __("Net pay"), c.esc(c.rs(v))], ["", __("Slips"), c.esc(c.num(slips.get(p)))]],
+			})).sort((a, b) => b.cur - a.cur);
+		}
+
+		return avinash_board.mount(el, {
+			key: "payroll",
+			title: "Payroll",
+			method: "avinashgroup_app.payroll.payroll_dashboard.get_board",
+			tiles: (c) => {
+				const t = totals(c);
+				const flow = (val) => c.months24(c.d.days, val, ok(c));
+				const payout = c.sum(c.d.days, (r) => r[D_NET], (r) => r[D_PAYOUT] > 0 && c.co(r[D_CO]));
+				return [
+					{ hero: true, zone: "money", label: __("Net pay"), value: c.rs(t.net), foot: `${c.cnt(t.slips, "slip")}${payout ? ` · ${__("payouts")} ${c.rs(payout)}` : ""}`, spark: flow((r) => r[D_NET]), sparkFmt: c.rs },
+					{ zone: "money", label: __("Gross pay"), value: c.rs(t.gross), foot: t.gross ? `${__("Net")} ${c.inr((t.net / t.gross) * 100, 0)}% ${__("of gross")}` : "", spark: flow((r) => r[D_GROSS]), sparkFmt: c.rs },
+					{ zone: "credit", label: __("Deductions"), value: c.rs(t.ded), foot: t.gross ? `${c.inr((t.ded / t.gross) * 100, 0)}% ${__("of gross")}` : "", spark: flow((r) => r[D_DED]), sparkFmt: c.rs },
+					{ zone: "credit", label: __("SSF + income tax"), value: c.rs(t.tax), foot: t.ded ? `${c.inr((t.tax / t.ded) * 100, 0)}% ${__("of deductions")}` : "", spark: flow((r) => r[D_TAX]), sparkFmt: c.rs },
+					// Sparkline: regular slips per month (one per person paid that month).
+					{ zone: "cust", label: __("Employees paid"), value: c.num(t.people), foot: t.people ? `${__("Average net")} ${c.rs(t.net / t.people)}` : "", spark: flow((r) => (r[D_PAYOUT] ? 0 : r[D_SLIPS])), sparkFmt: c.num },
+				];
+			},
+			zones: [
+				{
+					key: "pay", zone: "money", title: "Payroll",
+					cards: [
+						{ name: "trend", type: "gear", span: "span-8", title: "Gross and net pay", kind: "amt", grains: GRAINS, ratio: "Net / gross",
+							series: (c) => [
+								{ label: __("Gross pay"), cls: "bill", rows: c.d.days, val: (r) => r[D_GROSS], ok: ok(c) },
+								{ label: __("Net pay"), cls: "coll", rows: c.d.days, val: (r) => r[D_NET], ok: ok(c) },
+							] },
+						{ name: "company", type: "bars", span: "span-4", title: "By company", dim: "co", share: true, valueLabel: "Net pay",
+							hidden: (c) => c.d.companies.length < 2,
+							items: (c) => c.companyItems(c.group(c.d.days, (r) => r[D_CO], (r) => r[D_NET])) },
+					],
+				},
+				{
+					key: "people", zone: "cust", title: "People",
+					cards: [
+						{ name: "dept", type: "bars", span: "span-8", title: "By department", valueLabel: "Gross pay", max: TOP_DEPARTMENTS + 2, items: departments },
+						{ name: "payout", type: "bars", span: "span-4", title: "Payout slips", valueLabel: "Net pay",
+							hidden: (c) => !payouts(c).length, items: payouts },
+					],
+				},
+				{
+					key: "comp", zone: "credit", title: "Components",
+					cards: [
+						{ name: "earn", type: "bars", span: "span-6", title: "Earnings", valueLabel: "Amount", max: 10, items: (c) => components(c, 0) },
+						{ name: "ded", type: "bars", span: "span-6", title: "Deductions", valueLabel: "Amount", max: 10, items: (c) => components(c, 1) },
+					],
+				},
+			],
+			reports: { method: "avinashgroup_app.payroll.payroll_dashboard.get_menu", args: {}, zone: "money" },
+		});
 	}
 
-	class PayrollDashboard {
-		constructor(container) {
-			// Read at mount time: trade_dashboard.js is loaded just before this.
-			this.h = window.avinash_trade_dashboard.helpers;
-			const saved = store();
-			this.company = saved.company || "";
-			this.kind = saved.kind || "month";
-			this.period = null; // {bs_year, bs_month} or {fiscal_year}; null = let the server pick
-			this.view = "chart";
-
-			this.$root = $(`<div class="tdb mode-payroll">
-				<main class="tdb-main"><div class="tdb-loading"><span class="tdb-spinner"></span>${__("Loading…")}</div></main>
-				<section class="tdb-card tdb-reports" hidden></section>
-			</div>`).appendTo(container);
-			this.$main = this.$root.find(".tdb-main");
-			this.$reports = this.$root.find(".tdb-reports");
-			this.load_reports();
-			this.refresh();
-		}
-
-		// ------------------------------------------------------------ reports
-		// Plain links to the report pages, opened in a new tab, with the
-		// dashboard's company and period filled in as filters.
-		load_reports() {
-			const { esc, icon } = this.h;
-			frappe.xcall(API + "get_menu").then((groups) => {
-				if (!groups.length) return;
-				this.$reports.prop("hidden", false).html(`
-					<div class="tdb-card-head"><div><h3>${icon("chart", "tdb-h-icon")}${__("Reports")}</h3>
-						<p class="tdb-rep-hint">${__("Opens in a new tab, with the company and period above")}</p></div>
-						<label class="tdb-search">${icon("search")}
-							<input type="search" placeholder="${__("Find a report…")}" aria-label="${__("Find a report")}"></label></div>
-					<div class="tdb-rep">
-						${groups
-							.map((g) => `<div class="tdb-rep-group"><h4>${icon(g.icon)}${esc(g.label)}</h4>
-								${g.items.map((i) => `<a target="_blank" rel="noopener" data-report="${esc(i.name)}" data-search="${esc((i.label + " " + i.name).toLowerCase())}">${esc(i.label)}</a>`).join("")}
-							</div>`)
-							.join("")}
-					</div>`);
-				this.update_report_links();
-				this.$reports.on("input", "input[type=search]", (e) => {
-					const q = e.target.value.trim().toLowerCase();
-					this.$reports.find("[data-report]").each((_, a) => $(a).toggle(!q || $(a).data("search").includes(q)));
-					this.$reports.find(".tdb-rep-group").each((_, g) => $(g).toggle($(g).find("[data-report]:visible").length > 0));
-				});
-			});
-		}
-
-		update_report_links() {
-			const f = {};
-			const p = this.data && this.data.period;
-			// "All companies" is not a value a report can take: use the user's
-			// only company if they have one, else leave the report's own default.
-			const company = this.company || (this.data && this.data.companies.length === 1 ? this.data.companies[0].name : "");
-			if (company) f.company = company;
-			if (p) {
-				f.from_date = p.start;
-				f.to_date = p.end;
-			}
-			const query = new URLSearchParams(f).toString();
-			this.$reports.find("[data-report]").each((_, a) => {
-				a.href = `/app/query-report/${encodeURIComponent($(a).data("report"))}?${query}`;
-			});
-		}
-
-		// ------------------------------------------------------------ data
-		refresh(force) {
-			const args = { company: this.company, period: this.kind, force: force ? 1 : 0 };
-			if (this.period) Object.assign(args, this.period);
-			this.$main.addClass("is-busy");
-			return frappe
-				.xcall(API + "get_dashboard", args)
-				.then((d) => {
-					this.data = d;
-					const p = d.period;
-					this.period = p.kind === "year" ? { fiscal_year: p.fiscal_year } : { bs_year: p.bs_year, bs_month: p.bs_month };
-					this.render();
-					this.update_report_links();
-				})
-				.catch(() => {
-					// A saved company the user has lost access to: start clean.
-					if (this.company) {
-						this.company = "";
-						store({ company: "" });
-						return this.refresh(force);
-					}
-				})
-				.finally(() => this.$main.removeClass("is-busy"));
-		}
-
-		go(patch) {
-			Object.assign(this, patch);
-			store({ company: this.company, kind: this.kind });
-			return this.refresh();
-		}
-
-		// ------------------------------------------------------------ page
-		render() {
-			const d = this.data;
-			const { icon } = this.h;
-			if (!d.can_read || !d.totals) {
-				this.$main.html(`${this.hero_shell(d, "")}<div class="tdb-card tdb-empty">${icon("wallet")}
-					<p>${d.can_read ? __("No company to show.") : __("You do not have access to Salary Slips.")}</p></div>`);
-				return this.bind();
-			}
-			this.$main.html(`
-				${this.hero_shell(d, this.hero_figures(d))}
-				<section class="tdb-kpis">${this.kpis(d)}</section>
-				<section class="tdb-grid">
-					<div class="tdb-col">
-						${this.trend_card(d)}
-						${this.split_cards(d)}
-					</div>
-					<div class="tdb-col tdb-side">
-						${this.status_card(d)}
-						${this.components_card(d, "earnings")}
-						${this.components_card(d, "deductions")}
-					</div>
-				</section>`);
-			this.bind();
-			this.draw_chart();
-		}
-
-		hero_shell(d, figures) {
-			const { esc, icon } = this.h;
-			const p = d.period;
-			const first = (frappe.session.user_fullname || "").split(" ")[0];
-			const updated = d.generated_at ? moment(frappe.datetime.convert_to_user_tz(d.generated_at)).fromNow() : "";
-			return `<header class="tdb-hero">
-				<div class="tdb-hero-top">
-					<div class="tdb-hello">
-						<span class="tdb-eyebrow">${esc(d.title)}</span>
-						<h2>${__("Namaste")}${first ? ", " + esc(first) : ""}</h2>
-						<p>${esc(d.today.bs_label)} · ${esc(__(d.today.weekday))}</p>
-					</div>
-					<div class="tdb-filters">
-						<label class="tdb-select">${icon("building")}
-							<select class="tdb-company" aria-label="${__("Company")}">
-								${d.companies.length > 1 ? `<option value="">${__("All companies")}</option>` : ""}
-								${d.companies.map((c) => `<option value="${esc(c.name)}" ${c.name === d.company ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-							</select>
-						</label>
-						<div class="tdb-seg" role="group" aria-label="${__("Period type")}">
-							<button type="button" data-kind="month" class="${p.kind === "month" ? "is-on" : ""}">${__("Month")}</button>
-							<button type="button" data-kind="year" class="${p.kind === "year" ? "is-on" : ""}">${__("Fiscal year")}</button>
-						</div>
-						<div class="tdb-stepper" role="group" aria-label="${__("Period")}">
-							<button type="button" class="tdb-prev" ${p.prev ? "" : "disabled"} title="${esc(p.prev ? p.prev.label : "")}" aria-label="${__("Previous")}">${icon("chevron", "tdb-flip")}</button>
-							<div class="tdb-period"><strong>${esc(p.label)}</strong>
-								<span>${frappe.datetime.str_to_user(p.start)} – ${frappe.datetime.str_to_user(p.end)}</span></div>
-							<button type="button" class="tdb-next" ${p.next ? "" : "disabled"} title="${esc(p.next ? p.next.label : "")}" aria-label="${__("Next")}">${icon("chevron")}</button>
-						</div>
-						<button type="button" class="tdb-refresh" title="${esc(__("Refresh") + (updated ? " · " + __("updated {0}", [updated]) : ""))}" aria-label="${__("Refresh")}">${icon("refresh")}</button>
-					</div>
-				</div>
-				${figures}
-			</header>`;
-		}
-
-		hero_figures(d) {
-			const { esc, num, money, compact, delta, delta_chip } = this.h;
-			const now = d.totals.now, before = d.totals.before, p = d.period;
-			// Pay going up is neither good nor bad, so the change is shown neutral.
-			return `<div class="tdb-hero-body">
-				<div class="tdb-hero-main">
-					<span class="tdb-hero-label">${__("Net pay")} · ${esc(p.label)}</span>
-					<div class="tdb-hero-value" title="${esc(money(now.net))}">${compact(now.net)}</div>
-					<div class="tdb-hero-sub">
-						${delta_chip(delta(now.net, before.net, null))}
-						<span>${__("vs {0}", [esc(p.compare_label)])} (${compact(before.net)})</span>
-					</div>
-					<div class="tdb-hero-note">${money(now.net)} ${__("paid out")}${now.payout_slips
-						? " · " + __("incl. {0} on {1} Dashain / leave encashment slips", [compact(now.payout_net), num(now.payout_slips)]) : ""}</div>
-				</div>
-				<dl class="tdb-hero-stats">
-					<div><dt>${__("Employees paid")}</dt><dd>${num(now.employees)}</dd><small>${__("{0} slips", [num(now.slips)])}</small></div>
-					<div><dt>${__("Average net pay")}</dt><dd>${compact(now.avg_net)}</dd><small>${__("per employee")}</small></div>
-				</dl>
-			</div>`;
-		}
-
-		kpis(d) {
-			const { esc, money, compact, delta, delta_chip, icon } = this.h;
-			const now = d.totals.now, before = d.totals.before;
-			const pct = (part) => (now.gross ? ((100 * part) / now.gross).toFixed(1) + "% " + __("of gross") : "—");
-			const tiles = [
-				{ ic: "wallet", tone: "accent", label: __("Gross pay"), value: now.gross, before: before.gross, sub: __("Earnings before deductions") },
-				{ ic: "dn", tone: "rose", label: __("Deductions"), value: now.deduction, before: before.deduction, sub: pct(now.deduction) },
-				{ ic: "bank", tone: "amber", label: __("SSF + income tax"), value: now.statutory, before: before.statutory, sub: __("To deposit · {0}", [pct(now.statutory)]) },
-			];
-			// Information only — tiles do not open other pages.
-			return tiles
-				.map((t) => `<div class="tdb-card tdb-kpi tone-${t.tone}" title="${esc(money(t.value))}">
-					<span class="tdb-kpi-top"><span class="tdb-kpi-icon">${icon(t.ic)}</span>${delta_chip(delta(t.value, t.before, null))}</span>
-					<span class="tdb-kpi-label">${t.label}</span>
-					<span class="tdb-kpi-value">${compact(t.value)}</span>
-					<span class="tdb-kpi-sub">${t.sub}</span>
-				</div>`)
-				.join("");
-		}
-
-		// ------------------------------------------------------------ trend
-		trend_card(d) {
-			const { esc, money, num, compact, icon } = this.h;
-			const tr = d.trend;
-			const has = tr.buckets.some((b) => b.value || b.before);
-			const fy = tr.fiscal_year ? __("FY {0}", [tr.fiscal_year]) : "";
-			const rows = tr.buckets
-				.filter((b) => !b.future || b.before)
-				.map((b) => `<tr><th scope="row">${esc(b.full_label)}</th>
-					<td>${b.future ? "—" : money(b.value)}</td><td>${b.future ? "—" : num(b.bills)}</td><td>${money(b.before)}</td></tr>`)
-				.join("");
-			return `<article class="tdb-card tdb-trend">
-				<div class="tdb-card-head">
-					<div><h3>${__("Payroll trend")}</h3><p>${__("Net pay per BS month of {0}", [esc(fy)])}</p></div>
-					<div class="tdb-view" role="group" aria-label="${__("View")}">
-						<button type="button" data-view="chart" class="${this.view === "chart" ? "is-on" : ""}" title="${__("Chart")}">${icon("bars")}</button>
-						<button type="button" data-view="table" class="${this.view === "table" ? "is-on" : ""}" title="${__("Table")}">${icon("table")}</button>
-					</div>
-				</div>
-				${has ? `<div class="tdb-legend">
-						<span><i class="sw sw-now"></i>${esc(fy)}</span>
-						<span><i class="sw sw-prev"></i>${__("Year before")}</span>
-					</div>
-					<div class="tdb-chart ${tr.buckets.some((b) => b.selected) ? "has-selected" : ""} ${this.view === "table" ? "is-hidden" : ""}">
-						<div class="tdb-chart-svg"></div><div class="tdb-tip" role="status"></div></div>
-					<div class="tdb-table-wrap ${this.view === "chart" ? "is-hidden" : ""}">
-						<table class="tdb-table"><thead><tr><th>${__("Month")}</th><th>${__("Net pay")}</th><th>${__("Employees")}</th><th>${__("Year before")}</th></tr></thead>
-						<tbody>${rows}</tbody></table></div>`
-					: this.empty(__("No salary slips in {0} yet.", [fy]))}
-			</article>`;
-		}
-
-		draw_chart() {
-			const $box = this.$main.find(".tdb-chart-svg");
-			if (!$box.length) return;
-			const paint = () => $box.html(this.h.trend_svg(this.data.trend, Math.max(300, $box.width())));
-			paint();
-			this.resize && this.resize.disconnect();
-			let last = $box.width();
-			this.resize = new ResizeObserver(() => {
-				if ($box.width() && Math.abs($box.width() - last) > 8) {
-					last = $box.width();
-					paint();
-				}
-			});
-			this.resize.observe($box[0]);
-		}
-
-		// ------------------------------------------------------------ splits
-		split_cards(d) {
-			const { compact, icon } = this.h;
-			const cards = [];
-			if (d.by_company.length) {
-				cards.push(`<article class="tdb-card">
-					<div class="tdb-card-head"><div><h3>${icon("building", "tdb-h-icon")}${__("By company")}</h3><p>${__("Net pay")}</p></div></div>
-					${this.bar_list(d.by_company.map((p, i) => ({ label: p.label, title: p.title, value: p.value,
-						text: `${compact(p.value)} <small>· ${__("{0} people", [p.employees])}</small>`, index: i })), "company")}
-				</article>`);
-			}
-			if (d.by_department.length) {
-				const none = d.by_department.find((x) => x.unset);
-				const total = d.by_department.reduce((s, x) => s + x.value, 0) || 1;
-				cards.push(`<article class="tdb-card">
-					<div class="tdb-card-head"><div><h3>${icon("people", "tdb-h-icon")}${__("By department")}</h3>
-						<p>${none && none.value / total > 0.5 ? __("Most employees have no department set") : __("Gross pay")}</p></div></div>
-					${this.bar_list(d.by_department.map((p) => ({ label: p.label, value: p.value, muted: p.muted,
-						text: `${compact(p.value)} <small>· ${__("{0} people", [p.employees])}</small>` })))}
-				</article>`);
-			}
-			return cards.length ? `<div class="tdb-pair ${cards.length === 1 ? "is-single" : ""}">${cards.join("")}</div>` : "";
-		}
-
-		// rows: {label, title?, value, text (HTML, already escaped), muted?, index?}
-		bar_list(rows, kind) {
-			const { esc, money } = this.h;
-			const max = Math.max(1, ...rows.map((r) => Math.abs(r.value)));
-			return `<ul class="tdb-bars">${rows
-				.map((r) => `<li title="${esc((r.title || r.label) + " · " + money(r.value))}" ${kind ? `data-${kind}="${r.index}" tabindex="0" role="button"` : ""}>
-					<span class="lbl">${esc(r.label)}</span>
-					<span class="track"><span class="fill ${r.muted ? "is-muted" : ""}" style="width:${Math.max(1.5, (100 * Math.max(0, r.value)) / max)}%"></span></span>
-					<span class="val">${r.text}</span></li>`)
-				.join("")}</ul>`;
-		}
-
-		// ------------------------------------------------------------ side
-		status_card(d) {
-			const { num } = this.h;
-			const s = d.status;
-			if (!s) return ""; // fiscal-year view: "unpaid this month" has no meaning
-			const rows = [
-				{ label: __("Slips submitted"), value: s.submitted, cls: s.submitted ? "is-ok" : "" },
-				{ label: __("Slips in draft"), value: s.draft, cls: s.draft ? "is-warn" : "" },
-				{ label: __("With salary assignment"), value: s.assigned, cls: "" },
-				{ label: __("No slip yet"), value: s.no_slip, cls: s.no_slip ? "is-warn" : "is-ok" },
-			];
-			return `<article class="tdb-card">
-				<div class="tdb-card-head"><div><h3>${__("This month's payroll")}</h3>
-					<p>${s.no_slip || s.draft ? __("Not finished yet") : s.submitted ? __("All slips submitted") : __("Not started")}</p></div></div>
-				<ul class="tdb-status">${rows.map((r) => `<li class="${r.cls}"><span>${r.label}</span><b>${num(r.value)}</b></li>`).join("")}</ul>
-			</article>`;
-		}
-
-		components_card(d, section) {
-			const { esc, compact } = this.h;
-			const rows = d.components[section];
-			const title = section === "earnings" ? __("Earnings") : __("Deductions");
-			const head = `<div class="tdb-card-head"><div><h3>${title}</h3><p>${__("By salary component, {0}", [esc(d.period.label)])}</p></div></div>`;
-			if (!rows.length) return `<article class="tdb-card">${head}${this.empty(__("None this period."))}</article>`;
-			return `<article class="tdb-card">${head}
-				${this.bar_list(rows.map((r) => ({ label: r.label, value: r.value, text: compact(r.value) })))}
-			</article>`;
-		}
-
-		empty(text) {
-			return `<div class="tdb-empty">${this.h.icon("chart")}<p>${this.h.esc(text)}</p></div>`;
-		}
-
-		// ------------------------------------------------------------ events
-		bind() {
-			const { esc, money, num, delta, delta_chip } = this.h;
-			const $m = this.$main, d = this.data;
-			$m.find(".tdb-company").on("change", (e) => this.go({ company: e.target.value }));
-			$m.find(".tdb-seg button").on("click", (e) => {
-				const kind = $(e.currentTarget).data("kind");
-				if (kind !== this.kind) this.go({ kind, period: null });
-			});
-			$m.find(".tdb-prev").on("click", () => this.go({ period: this.step(d.period.prev) }));
-			$m.find(".tdb-next").on("click", () => this.go({ period: this.step(d.period.next) }));
-			$m.find(".tdb-refresh").on("click", () => this.refresh(true));
-			$m.find(".tdb-view button").on("click", (e) => {
-				this.view = $(e.currentTarget).data("view");
-				$m.find(".tdb-view button").removeClass("is-on").filter(`[data-view=${this.view}]`).addClass("is-on");
-				$m.find(".tdb-chart").toggleClass("is-hidden", this.view !== "chart");
-				$m.find(".tdb-trend .tdb-table-wrap").toggleClass("is-hidden", this.view !== "table");
-				if (this.view === "chart") this.draw_chart();
-			});
-
-			// Clicking a company bar narrows this dashboard to it.
-			$m.find("[data-company]").on("click keydown", (e) => {
-				if (e.type === "keydown" && e.key !== "Enter") return;
-				this.go({ company: d.by_company[$(e.currentTarget).data("company")].company });
-			});
-
-			if (!d.trend) return;
-			// Hover layer on the trend chart: one tooltip per month.
-			const $chart = $m.find(".tdb-chart");
-			const $tip = $chart.find(".tdb-tip");
-			$chart.on("mouseenter focusin", ".col", (e) => {
-				const b = d.trend.buckets[$(e.currentTarget).data("i")];
-				$chart.find(".col").removeClass("is-hover");
-				$(e.currentTarget).addClass("is-hover");
-				const dl = !b.future && b.before ? delta(b.value, b.before, null) : null;
-				$tip.html(`<strong>${esc(b.full_label)}</strong>
-					${b.future ? `<span class="muted">${__("Not reached yet")}</span>`
-						: `<span><i class="sw sw-now"></i>${__("Net pay")} <b>${money(b.value)}</b></span>
-						<span class="muted">${__("{0} employees", [num(b.bills)])}</span>`}
-					<span><i class="sw sw-prev"></i>${__("Year before")} <b>${money(b.before)}</b></span>
-					${dl ? `<span>${delta_chip(dl)}</span>` : ""}`);
-				const box = $chart[0].getBoundingClientRect();
-				const col = e.currentTarget.getBoundingClientRect();
-				const left = Math.min(box.width - 210, Math.max(0, col.left - box.left + col.width / 2 - 105));
-				$tip.css({ left: left + "px" }).addClass("is-shown");
-			});
-			$chart.on("mouseleave focusout", () => {
-				$chart.find(".col").removeClass("is-hover");
-				$tip.removeClass("is-shown");
-			});
-		}
-
-		step(target) {
-			if (!target) return this.period;
-			return this.kind === "year" ? { fiscal_year: target.fiscal_year } : { bs_year: target.bs_year, bs_month: target.bs_month };
-		}
-
-		destroy() {
-			this.resize && this.resize.disconnect();
-		}
-	}
-
-	window.avinash_payroll_dashboard = {
-		mount(container) {
-			return new PayrollDashboard(container);
-		},
-	};
+	return { mount };
 })();

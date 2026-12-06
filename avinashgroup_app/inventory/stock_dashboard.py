@@ -1,9 +1,11 @@
 """Data behind the Stock dashboard at the top of the stock Stock workspace.
 
 public/js/trade_workspace.js mounts public/js/stock_dashboard.js on
-/app/stock. For one BS month or fiscal year it answers: how much LP Gas went
-out and came in, through what (sales, returns, purchases), from which
-warehouse and company, and what else moved.
+/app/stock. It is built on the board kit (board_kit/README.md), so it looks
+and behaves like the CEO Dashboard: one answer per fiscal-year pick, every
+click (company, gear, bar) worked out in the browser. It answers: how much LP
+Gas went out and came in, through what document, from which warehouse and
+company, and what else moved.
 
 Movement only — no "stock in hand", no stock value
 --------------------------------------------------
@@ -17,17 +19,18 @@ On these sites the Stock Ledger cannot give a believable balance or value:
 
 The movement itself — what was issued and received, per day, item, warehouse
 and voucher — comes straight from submitted documents and is reliable, so
-that is all this page shows (agreed with the user, 2026-11-15).
+that is all this page shows (agreed with the user, 2026-11-15). The page says
+so in a small note.
 
 What counts
 -----------
 - "LP Gas" = items whose Item Group is named "LP Gas" (one per company, kept
-  in Kg). All gas figures are in Kg.
+  in Kg). All gas figures are in Kg; the page shows them in MT.
 - Out = Stock Ledger Entries with negative quantity, In = positive; cancelled
   entries left out. By voucher: Sales Invoice / Delivery Note / POS Invoice
   out = sold, in = sales return; Purchase Invoice / Purchase Receipt in =
   purchased, out = purchase return; anything else (Stock Entry, Stock
-  Reconciliation) = other.
+  Reconciliation) = other. The browser applies this split (VOUCHER_KIND).
 - Other items each keep their own unit, so they are listed per item, never
   added together.
 
@@ -38,10 +41,12 @@ read permission on Stock Ledger Entry. Figures go through `frappe.get_list`,
 so Company User Permissions apply. Warehouses and Stock Ledger Entries carry no
 branch, so there is no branch filter.
 
-Speed: a month reads in under a second on mysite1; a fiscal year reads
-~2.6 lakh wide ledger rows and took ~20 s cold there (128 MB InnoDB buffer
-pool), so the year answer is cached 30 min. Periods, company scope, today's BS
-date and the trend's columns are shared with sales_purchase/dashboard.py.
+Speed
+-----
+Everything is summed in SQL (get_list group_by), never per ledger row in
+Python. Out and in are read as two queries each, because get_list does not
+allow a CASE inside its fields. Answers are cached 30 min per user
+(board_kit/timeline.cached).
 
 Read-only: nothing in this module writes. See docs/stock-dashboard.md.
 """
@@ -50,75 +55,124 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from avinashgroup_app.sales_purchase.dashboard import _buckets, _period, _scope, _today_label
-
 ROLES = ("Stock User", "Stock Manager", "Accounts Manager", "System Manager")
 
 # The Item Group name that marks the gas items (one group per company).
 GAS_GROUP_NAME = "LP Gas"
 
-# Rows in the warehouse and "other items" cards.
-TOP_N = 8
-
-CACHE_SECONDS = {"month": 300, "year": 1800}
-
-# Voucher types whose stock movement is a sale (out) or sales return (in), and
-# a purchase (in) or purchase return (out).
+# How a voucher type's movement reads: 0 = sale (out sold, in sales return),
+# 1 = purchase (in purchased, out purchase return), 2 = anything else.
 SALES_VOUCHERS = ("Sales Invoice", "Delivery Note", "POS Invoice")
 PURCHASE_VOUCHERS = ("Purchase Invoice", "Purchase Receipt")
+KIND_SALE, KIND_PURCHASE, KIND_OTHER = 0, 1, 2
+
+
+def _voucher_kind(voucher_type):
+	if voucher_type in SALES_VOUCHERS:
+		return KIND_SALE
+	if voucher_type in PURCHASE_VOUCHERS:
+		return KIND_PURCHASE
+	return KIND_OTHER
+
+
+# ---------------------------------------------------------------------------
+# CEO-style board (public/js/stock_dashboard.js on board_kit.js)
+# ---------------------------------------------------------------------------
+#
+# Rows (company / warehouse / item / voucher = index into the lists sent beside them):
+#   days:   [date, company, voucher, out_kg, in_kg, entries]   gas only, whole timeline
+#   wh:     [company, warehouse, out_kg, in_kg]               gas only, picked years
+#   other:  [company, item, out, in, entries]                 non-gas, picked years, own unit
+#   voucher_types: [[name, kind]]   kind = KIND_SALE / KIND_PURCHASE / KIND_OTHER
 
 
 @frappe.whitelist()
-def get_dashboard(company=None, period="month", bs_year=None, bs_month=None, fiscal_year=None, force=0):
-	"""Every figure on the Stock dashboard for one period.
+def get_board(fiscal_years=None, force=0):
+	"""Every figure of the Stock board for the picked fiscal years.
 
-	period="month" uses bs_year/bs_month (default: the current BS month);
-	period="year" uses fiscal_year (default: the fiscal year of today).
-	Raises PermissionError for a company the user may not see.
+	Raises PermissionError for a user without one of ROLES or without read
+	permission on Stock Ledger Entry.
 	"""
+	from avinashgroup_app.board_kit import timeline as tl
+
 	frappe.only_for(ROLES)
-	key = "stock_dashboard:v1:" + frappe.as_json(
-		[frappe.session.user, company, period, bs_year, bs_month, fiscal_year], indent=None
-	)
-	if not cint(force):
-		cached = frappe.cache.get_value(key)
-		if cached:
-			return cached
-	out = _build(company, period, bs_year, bs_month, fiscal_year)
-	out["generated_at"] = frappe.utils.now()
-	frappe.cache.set_value(key, out, expires_in_sec=CACHE_SECONDS.get(period, CACHE_SECONDS["month"]))
+	if not frappe.has_permission("Stock Ledger Entry", "read"):
+		raise frappe.PermissionError(_("You cannot read the Stock Ledger."))
+	years, picked = tl.timeline(fiscal_years)
+	companies = tl.companies_for_user()
+	if not companies:
+		frappe.throw(_("You do not have access to any company."))
+	return tl.cached(["stock_board:v1", picked], lambda: _board(years, picked, companies), force)
+
+
+def _board(years, picked, companies):
+	from avinashgroup_app.board_kit import timeline as tl
+
+	out = tl.header(years, picked, companies)
+	through = tl.data_through(years)
+	first, _last = tl.span(years, through)
+	co_ix = tl.company_index(companies)
+	names = [c["name"] for c in companies]
+	gas = sorted(_gas_items())
+
+	voucher_types, vt_ix = [], {}
+
+	def voucher(name):
+		if name not in vt_ix:
+			vt_ix[name] = len(voucher_types)
+			voucher_types.append([name, _voucher_kind(name)])
+		return vt_ix[name]
+
+	# Gas per day x company x voucher type, over the whole timeline.
+	days = {}
+	if gas:
+		for field, rows in _out_and_in(
+			_sle_filters(names, first, through) + [["Stock Ledger Entry", "item_code", "in", gas]],
+			("posting_date", "company", "voucher_type"),
+		):
+			for r in rows:
+				if r.company not in co_ix:
+					continue
+				k = (tl.iso(r.posting_date), co_ix[r.company], voucher(r.voucher_type))
+				_add(days.setdefault(k, [0.0, 0.0, 0]), field, r)
+	out["days"] = [[*k, flt(v[0], 3), flt(v[1], 3), v[2]] for k, v in days.items()]
+
+	# Warehouses (gas) and other items, summed over the picked years only.
+	gas_set = set(gas)
+	wh, other = {}, {}
+	for a, b in tl.date_ranges(years, picked, through):
+		for field, rows in _out_and_in(_sle_filters(names, a, b), ("company", "warehouse", "item_code")):
+			for r in rows:
+				if r.company not in co_ix:
+					continue
+				co = co_ix[r.company]
+				if r.item_code in gas_set:
+					_add(wh.setdefault((co, r.warehouse), [0.0, 0.0, 0]), field, r)
+				else:
+					_add(other.setdefault((co, r.item_code), [0.0, 0.0, 0]), field, r)
+
+	warehouses = sorted({w for _co, w in wh})
+	w_ix = {w: i for i, w in enumerate(warehouses)}
+	out["warehouses"] = [_warehouse_label(w, companies) for w in warehouses]
+	out["wh"] = [[co, w_ix[w], flt(v[0], 3), flt(v[1], 3)] for (co, w), v in wh.items()]
+
+	codes = sorted({code for _co, code in other})
+	info = {
+		i.name: i
+		for i in frappe.get_all("Item", filters={"name": ["in", codes]}, fields=["name", "item_name", "stock_uom"])
+	} if codes else {}
+	i_ix = {code: i for i, code in enumerate(codes)}
+	out["items"] = [[code, (info.get(code) or {}).get("item_name") or code, (info.get(code) or {}).get("stock_uom") or ""] for code in codes]
+	out["other"] = [[co, i_ix[code], flt(v[0], 3), flt(v[1], 3), v[2]] for (co, code), v in other.items()]
+
+	out["voucher_types"] = voucher_types
 	return out
 
 
-def _build(company, period, bs_year, bs_month, fiscal_year):
-	scope = _scope(company, None)
-	window = _period(period, bs_year, bs_month, fiscal_year)
-	can_read = frappe.has_permission("Stock Ledger Entry", "read")
-	out = {
-		"title": _("Stock"),
-		"today": _today_label(),
-		"period": window["public"],
-		"companies": scope["all_companies"],
-		"company": company or "",
-		"can_read": can_read,
-	}
-	if not scope["companies"] or not can_read:
-		return out
-
-	gas_items = _gas_items()
-	now_rows = _movements(scope, window["start"], window["end"])
-	before_rows = _movements(scope, window["prev_start"], window["compare_end"])
-
-	out["gas"] = {"now": _gas_totals(now_rows, gas_items), "before": _gas_totals(before_rows, gas_items)}
-	out["trend"] = _buckets(
-		_gas_daily(scope, window["start"], window["end"], gas_items),
-		_gas_daily(scope, window["prev_start"], window["prev_end"], gas_items),
-		window,
-	)
-	out["by_warehouse"] = _gas_by(now_rows, gas_items, "warehouse", labels=_warehouse_labels(now_rows, scope))
-	out["by_company"] = _gas_by(now_rows, gas_items, "company", labels=scope["abbr"]) if len(scope["companies"]) > 1 else []
-	out["other_items"] = _other_items(now_rows, gas_items)
-	return out
+def _add(acc, field, r):
+	"""Add one grouped row into [out, in, entries]."""
+	acc[0 if field == "out" else 1] += abs(flt(r.qty))
+	acc[2] += cint(r.entries)
 
 
 # ---------------------------------------------------------------------------
@@ -133,164 +187,40 @@ def _gas_items():
 	return set(frappe.get_all("Item", filters={"item_group": ["in", groups]}, pluck="name"))
 
 
-def _sle_filters(scope, start, end):
+def _sle_filters(companies, start, end):
 	# posting_datetime is indexed; posting_date is not.
 	return [
-		["Stock Ledger Entry", "company", "in", scope["companies"]],
+		["Stock Ledger Entry", "company", "in", companies],
 		["Stock Ledger Entry", "is_cancelled", "=", 0],
 		["Stock Ledger Entry", "posting_datetime", "between", [f"{start} 00:00:00", f"{end} 23:59:59.999999"]],
 	]
 
 
-def _movements(scope, start, end):
-	"""Out / in quantity and entry count per company × warehouse × item × voucher type.
-
-	Out and in are read as two queries (negative / positive quantity), because
-	get_list does not allow a CASE inside its fields.
-	"""
-	keys = ("company", "warehouse", "item_code", "voucher_type")
-	merged = {}
-	for sign, field in (("<", "qty_out"), (">", "qty_in")):
+def _out_and_in(filters, keys):
+	"""[("out", rows), ("in", rows)]: quantity and entry count per `keys`,
+	negative and positive quantity read as two queries (get_list allows no CASE)."""
+	result = []
+	for field, sign in (("out", "<"), ("in", ">")):
 		rows = frappe.get_list(
 			"Stock Ledger Entry",
-			filters=_sle_filters(scope, start, end) + [["Stock Ledger Entry", "actual_qty", sign, 0]],
+			filters=filters + [["Stock Ledger Entry", "actual_qty", sign, 0]],
 			fields=[*keys, "sum(actual_qty) as qty", "count(name) as entries"],
 			group_by=", ".join(keys),
 			order_by=None,
 		)
-		for r in rows:
-			key = tuple(r.get(k) for k in keys)
-			m = merged.setdefault(key, frappe._dict(dict(zip(keys, key)), qty_out=0.0, qty_in=0.0, entries=0))
-			m[field] = abs(flt(r.qty))
-			m.entries += cint(r.entries)
-	return list(merged.values())
+		result.append((field, rows))
+	return result
 
 
-def _gas_daily(scope, start, end, gas_items):
-	"""Gas out (Kg) and number of out entries per posting date, for the trend chart."""
-	if not gas_items:
-		return {}
-	rows = frappe.get_list(
-		"Stock Ledger Entry",
-		filters=_sle_filters(scope, start, end)
-		+ [["Stock Ledger Entry", "item_code", "in", list(gas_items)], ["Stock Ledger Entry", "actual_qty", "<", 0]],
-		fields=["posting_date", "sum(actual_qty) as qty", "count(name) as entries"],
-		group_by="posting_date",
-		order_by=None,
-	)
-	return {str(r.posting_date): (abs(flt(r.qty)), cint(r.entries)) for r in rows}
-
-
-# ---------------------------------------------------------------------------
-# Figures
-# ---------------------------------------------------------------------------
-
-def _gas_totals(rows, gas_items):
-	"""Gas out / in in Kg, split by what moved it."""
-	t = {"out": 0.0, "in": 0.0, "sold": 0.0, "sales_return": 0.0, "purchased": 0.0, "purchase_return": 0.0,
-		"other_out": 0.0, "other_in": 0.0, "entries": 0}
-	warehouses = set()
-	for r in rows:
-		if r.item_code not in gas_items:
-			continue
-		qty_out, qty_in = flt(r.qty_out), flt(r.qty_in)
-		t["out"] += qty_out
-		t["in"] += qty_in
-		t["entries"] += cint(r.entries)
-		warehouses.add(r.warehouse)
-		if r.voucher_type in SALES_VOUCHERS:
-			t["sold"] += qty_out
-			t["sales_return"] += qty_in
-		elif r.voucher_type in PURCHASE_VOUCHERS:
-			t["purchased"] += qty_in
-			t["purchase_return"] += qty_out
-		else:
-			t["other_out"] += qty_out
-			t["other_in"] += qty_in
-	t["net"] = t["in"] - t["out"]
-	t["warehouses"] = len(warehouses)
-	return t
-
-
-def _gas_by(rows, gas_items, field, labels=None):
-	"""Gas out and in (Kg) per warehouse or company, biggest out first."""
-	by = {}
-	for r in rows:
-		if r.item_code not in gas_items:
-			continue
-		key = r.get(field)
-		b = by.setdefault(key, {"out": 0.0, "in": 0.0})
-		b["out"] += flt(r.qty_out)
-		b["in"] += flt(r.qty_in)
-	ranked = sorted(by.items(), key=lambda kv: -kv[1]["out"])
-	out = [
-		{
-			"key": key,
-			"label": (labels or {}).get(key) or key,
-			"title": key,
-			"value": v["out"],
-			"in": v["in"],
-		}
-		for key, v in ranked[:TOP_N]
-	]
-	rest = ranked[TOP_N:]
-	if rest:
-		out.append(
-			{
-				"label": _("{0} others").format(len(rest)),
-				"value": sum(v["out"] for _k, v in rest),
-				"in": sum(v["in"] for _k, v in rest),
-				"muted": True,
-			}
-		)
-	return out
-
-
-def _warehouse_labels(rows, scope):
-	"""Short warehouse labels with the company first: every company has a
+def _warehouse_label(warehouse, companies):
+	"""Warehouse label with the company first: every company has a
 	"Gas Purchase / Stock (Sales) - <abbr>", so the end of the name is the only
 	part that tells them apart — and the end is what a narrow card cuts off."""
-	labels = {}
-	for r in rows:
-		abbr = scope["abbr"].get(r.company, "")
-		name = r.warehouse or ""
-		if abbr and name.endswith(" - " + abbr):
-			name = name[: -len(" - " + abbr)]
-		labels[r.warehouse] = f"{abbr} · {name}" if abbr and len(scope["companies"]) > 1 else name
-	return labels
-
-
-def _other_items(rows, gas_items):
-	"""Non-gas items that moved, each in its own unit, most entries first."""
-	by = {}
-	for r in rows:
-		if r.item_code in gas_items:
-			continue
-		b = by.setdefault(r.item_code, {"out": 0.0, "in": 0.0, "entries": 0})
-		b["out"] += flt(r.qty_out)
-		b["in"] += flt(r.qty_in)
-		b["entries"] += cint(r.entries)
-	if not by:
-		return {"items": [], "more": 0}
-	ranked = sorted(by.items(), key=lambda kv: (-kv[1]["entries"], kv[0]))
-	info = {
-		i.name: i
-		for i in frappe.get_all(
-			"Item", filters={"name": ["in", [code for code, _v in ranked[:TOP_N]]]}, fields=["name", "item_name", "stock_uom"]
-		)
-	}
-	items = [
-		{
-			"item_code": code,
-			"label": (info.get(code) or {}).get("item_name") or code,
-			"uom": (info.get(code) or {}).get("stock_uom") or "",
-			"out": v["out"],
-			"in": v["in"],
-			"entries": v["entries"],
-		}
-		for code, v in ranked[:TOP_N]
-	]
-	return {"items": items, "more": max(0, len(ranked) - TOP_N)}
+	for c in companies:
+		suffix = " - " + c["abbr"]
+		if warehouse.endswith(suffix):
+			return f"{c['abbr']} · {warehouse[: -len(suffix)]}"
+	return warehouse
 
 
 # ---------------------------------------------------------------------------

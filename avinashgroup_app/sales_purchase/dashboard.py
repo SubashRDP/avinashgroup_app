@@ -781,3 +781,190 @@ def get_menu(mode):
 		if visible:
 			groups.append({"label": _(label), "icon": icon, "items": visible})
 	return groups
+
+
+# ---------------------------------------------------------------------------
+# CEO-style board (public/js/trade_dashboard.js on board_kit.js)
+# ---------------------------------------------------------------------------
+#
+# One answer per fiscal-year pick; the browser does every click in memory, as
+# the CEO Dashboard does. Still read through frappe.get_list, so the user sees
+# what their list views show (role, Company / Branch User Permissions, the
+# fiscal-year rule). Day rows cover the whole timeline (sparklines, the Year
+# gear); party and item rows cover the picked years only.
+#
+# Rows (company / branch = index into companies / branches, -1 = none;
+# ic = 1 when the customer / supplier is one of our own group companies):
+#   inv:     [date, company, branch, net, bills, is_return, ic]
+#   pay:     [date, company, branch, amount, ic]          Payment Entry
+#   parties: [company, branch, party, net, bills]         picked years
+#   items:   [company, branch, item, qty, net, ic]        picked years
+#   party_names: [code, name, ic]
+# has_ic: 1 when any row above is a group company (the board then shows its
+# "Excl. / Incl. inter-company" switch).
+
+BOARD_TOP = 40  # parties / items sent per company and branch, enough for "Show all"
+
+
+@frappe.whitelist()
+def get_board(mode, fiscal_years=None, force=0):
+	"""Every figure of the Selling or Buying board for the picked fiscal years."""
+	from avinashgroup_app.board_kit import timeline as tl
+
+	cfg = _mode(mode)
+	years, picked = tl.timeline(fiscal_years)
+	companies = tl.companies_for_user()
+	if not companies:
+		frappe.throw(_("You do not have access to any company."))
+	return tl.cached(["trade_board:v2", mode, picked], lambda: _board(cfg, years, picked, companies), force)
+
+
+def _board(cfg, years, picked, companies):
+	from avinashgroup_app.board_kit import timeline as tl
+
+	out = tl.header(years, picked, companies)
+	through = tl.data_through(years)
+	first, _last = tl.span(years, through)
+	ranges = tl.date_ranges(years, picked, through)
+	co_ix = tl.company_index(companies)
+	names = [c["name"] for c in companies]
+
+	branches = frappe.get_list(
+		"Branch", filters={"custom_company": ["in", names]}, fields=["name", "branch", "custom_company"], order_by="custom_company, branch"
+	)
+	br_ix = {b.name: i for i, b in enumerate(branches)}
+	out["branches"] = [{"name": b.name, "label": b.branch or b.name, "co": co_ix.get(b.custom_company, -1)} for b in branches]
+
+	doctype, party = cfg["invoice"], cfg["party_field"]
+	base = [[doctype, "company", "in", names], [doctype, "docstatus", "=", 1]]
+	has_br = _has_branch(doctype)
+	br_f = ["custom_branch as br"] if has_br else []
+	group_parties = _group_parties(cfg)
+	out["has_ic"] = 0
+
+	out["inv"] = []
+	for ic, ic_filter in _ic_filters(doctype, party, group_parties):
+		rows = frappe.get_list(
+			doctype,
+			filters=base + [_between(doctype, first, through)] + ic_filter,
+			fields=["posting_date", "company", *br_f, "is_return", "sum(base_net_total) as net", "count(name) as bills"],
+			group_by="posting_date, company, is_return" + (", custom_branch" if has_br else ""),
+			order_by=None,
+		)
+		out["inv"] += [
+			[tl.iso(r.posting_date), co_ix[r.company], br_ix.get(r.get("br"), -1), flt(r.net, 2), r.bills, r.is_return, ic]
+			for r in rows
+			if r.company in co_ix
+		]
+
+	out["pay"] = []
+	if frappe.has_permission("Payment Entry", "read"):
+		pe_br = _has_branch("Payment Entry")
+		for ic, ic_filter in _ic_filters("Payment Entry", "party", group_parties):
+			rows = frappe.get_list(
+				"Payment Entry",
+				filters=[
+					["Payment Entry", "company", "in", names],
+					["Payment Entry", "docstatus", "=", 1],
+					["Payment Entry", "payment_type", "=", cfg["payment_type"]],
+					["Payment Entry", "party_type", "=", cfg["party_doctype"]],
+					_between("Payment Entry", first, through),
+				]
+				+ ic_filter,
+				fields=["posting_date", "company", *(["custom_branch as br"] if pe_br else []), f"sum({cfg['payment_amount']}) as amount"],
+				group_by="posting_date, company" + (", custom_branch" if pe_br else ""),
+				order_by=None,
+			)
+			out["pay"] += [
+				[tl.iso(r.posting_date), co_ix[r.company], br_ix.get(r.get("br"), -1), flt(r.amount, 2), ic]
+				for r in rows
+				if r.company in co_ix
+			]
+
+	# Parties and items over the picked years: summed per company x branch, the
+	# largest BOARD_TOP of each kept (the board lists the top ones only).
+	party_names, party_ix, parties = [], {}, {}
+	item_names, item_ix, items = [], {}, {}
+	child = cfg["item_table"]
+	col = lambda f: f"`tab{child}`.{f}"  # noqa: E731
+	for a, b in ranges:
+		for r in frappe.get_list(
+			doctype,
+			filters=base + [_between(doctype, a, b)],
+			fields=["company", *br_f, party + " as party", f"max({cfg['party_name_field']}) as pname", "sum(base_net_total) as net", "count(name) as bills"],
+			group_by="company, " + party + (", custom_branch" if has_br else ""),
+			order_by=None,
+		):
+			if r.party not in party_ix:
+				party_ix[r.party] = len(party_names)
+				party_names.append([r.party, r.pname or r.party, 1 if r.party in group_parties else 0])
+			k = (co_ix.get(r.company, -1), br_ix.get(r.get("br"), -1), party_ix[r.party])
+			v = parties.setdefault(k, [0.0, 0])
+			v[0] += flt(r.net)
+			v[1] += r.bills
+		for ic, ic_filter in _ic_filters(doctype, party, group_parties):
+			for r in frappe.get_list(
+				doctype,
+				filters=base + [_between(doctype, a, b)] + ic_filter,
+				fields=["company", *br_f, col("item_name"), col("stock_uom"), f"sum({col('stock_qty')}) as qty", f"sum({col('base_net_amount')}) as amount"],
+				group_by="company, " + f"{col('item_name')}, {col('stock_uom')}" + (", custom_branch" if has_br else ""),
+				order_by=None,
+			):
+				key = (r.item_name, r.stock_uom)
+				if key not in item_ix:
+					item_ix[key] = len(item_names)
+					item_names.append([r.item_name, r.stock_uom])
+				k = (co_ix.get(r.company, -1), br_ix.get(r.get("br"), -1), item_ix[key], ic)
+				v = items.setdefault(k, [0.0, 0.0])
+				v[0] += flt(r.qty)
+				v[1] += flt(r.amount)
+
+	out["parties"], out["party_names"] = _top_rows(parties, party_names, lambda v: v[0])
+	out["items"], out["item_names"] = _top_rows(items, item_names, lambda v: v[1])
+	out["has_ic"] = 1 if any(r[6] for r in out["inv"]) or any(r[4] for r in out["pay"]) else 0
+	return out
+
+
+def _group_parties(cfg):
+	"""Codes of the customers (or suppliers) that are our own group companies:
+	ticked "Is Internal Customer / Supplier", or named like one of our
+	Companies. Same rule as the CEO Dashboard (ceo_dashboard.api._is_group_company),
+	so both pages leave out the same parties."""
+	from avinashgroup_app.ceo_dashboard import api
+
+	doctype = cfg["party_doctype"]
+	internal = "is_internal_customer" if doctype == "Customer" else "is_internal_supplier"
+	group_names = [api._name_tokens(n) for n in frappe.get_all("Company", pluck="name")]
+	return {
+		p.name
+		for p in frappe.get_all(doctype, fields=["name", cfg["party_name_field"] + " as pname", internal + " as internal"])
+		if p.internal or api._is_group_company(p.pname or p.name, group_names)
+	}
+
+
+def _ic_filters(doctype, field, group_parties):
+	"""(ic, extra filters) pairs that split a query into outside parties
+	(ic 0) and group companies (ic 1). With no group company, one plain query."""
+	if not group_parties:
+		return [(0, [])]
+	codes = sorted(group_parties)
+	return [(0, [[doctype, field, "not in", codes]]), (1, [[doctype, field, "in", codes]])]
+
+
+def _top_rows(sums, names, value):
+	"""([co, br, key, *values, *rest], names) keeping the BOARD_TOP largest per
+	company x branch; `key` is re-numbered into the returned names list. A sums
+	key is (co, br, key, *rest): `rest` (the items' ic flag) goes after the values."""
+	per = {}
+	for (co, br, key, *rest), v in sums.items():
+		per.setdefault((co, br), []).append([co, br, key, *[flt(x, 2) for x in v], *rest])
+	out, kept, new_names = [], {}, []
+	for rows in per.values():
+		rows.sort(key=lambda r: -value(r[3:]))
+		for r in rows[:BOARD_TOP]:
+			if r[2] not in kept:
+				kept[r[2]] = len(new_names)
+				new_names.append(names[r[2]])
+			r[2] = kept[r[2]]
+			out.append(r)
+	return out, new_names

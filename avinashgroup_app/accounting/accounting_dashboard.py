@@ -1,10 +1,13 @@
 """Data behind the Accounting dashboard at the top of the stock Accounting workspace.
 
 public/js/trade_workspace.js mounts public/js/accounting_dashboard.js on
-/app/accounting. For one BS month or fiscal year it answers: how much money
-came in and went out (Payment Entries), what was booked through Journal
-Entries (by JV Type), which bank / cash accounts and parties it moved through
-— and, in a second call, the cash and bank balances.
+/app/accounting; the page is built on public/js/board_kit.js, so it looks and
+behaves like the CEO Dashboard (fiscal-year pick, company / branch picks, the
+gear on each time chart, everything after the first answer worked out in the
+browser). For the picked fiscal years it answers: how much money came in and
+went out (Payment Entries), what was booked through Journal Entries (by JV
+Type), which bank / cash accounts and parties the money moved through — and,
+in a second call (get_balances), the cash and bank balances.
 
 What counts
 -----------
@@ -22,7 +25,8 @@ What counts
   after one of our companies); both are left out, same rule as
   ceo_dashboard/money.py. Balances are shown exactly as the ledger has them —
   the data copies contain figures that cannot be right (a bank account at
-  minus Rs 130 Cr); the people who own the books fix them.
+  minus Rs 130 Cr); the people who own the books fix them. Branch does not
+  apply: a bank account belongs to a company, not a branch.
 
 Who sees what
 -------------
@@ -32,97 +36,74 @@ Permissions and the fiscal-year rule apply as in the list views. The balance
 query is raw SQL (the GL has ~5.6M rows on mysite1; get_list cannot use the
 covering index) and is scoped to the companies get_list allows.
 
-Periods, scope (company / branch), today's BS date and the trend's columns are
-shared with the Selling / Buying dashboard (sales_purchase/dashboard.py).
+Rows sent to the browser (company / branch = index into companies /
+branches, -1 = none; kind 0 = Receive, 1 = Pay, 2 = Internal Transfer):
+  pe:       [date, company, branch, kind, amount, entries]   whole timeline
+  jv:       [date, company, branch, jv_type, entries, debit] whole timeline
+  accounts: [company, branch, kind, account, amount, entries] picked years
+  parties:  [company, branch, kind, party, amount, entries]   picked years
 
 Read-only: nothing in this module writes. See docs/accounting-dashboard.md.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, today
+from frappe.utils import flt, getdate, today
 
-from avinashgroup_app.sales_purchase.dashboard import (
-	_base_filters,
-	_between,
-	_buckets,
-	_period,
-	_scope,
-	_today_label,
-)
+from avinashgroup_app.board_kit import timeline as tl
 
 ROLES = ("Accounts User", "Accounts Manager", "System Manager")
 
-# Rows in the "into / out of which account", "top payers / payees" and JV Type cards.
-TOP_N = 8
-
-# How long one user's answer is reused (seconds); the refresh button skips it.
-CACHE_SECONDS = {"month": 300, "year": 1800}
-
-# Balances barely move minute to minute and cost ~2-5 s on mysite1, so they
-# are kept longer, like ceo_dashboard/money.py.
-BALANCE_CACHE_SECONDS = 1800
-
-# Money in / out per payment type: the Payment Entry field holding the amount
-# in company currency, and the account the money landed in / left from.
+# Payment types in the order of the row's "kind" column: the Payment Entry
+# field holding the amount in company currency, and the bank / cash account
+# the money landed in / left from.
+KINDS = ("Receive", "Pay", "Internal Transfer")
 FLOWS = {
 	"Receive": {"amount": "base_received_amount", "account": "paid_to"},
 	"Pay": {"amount": "base_paid_amount", "account": "paid_from"},
 }
 
+BALANCE_CASH, BALANCE_BANK = 0, 1
+
 
 @frappe.whitelist()
-def get_dashboard(company=None, branch=None, period="month", bs_year=None, bs_month=None, fiscal_year=None, force=0):
-	"""Every figure on the Accounting dashboard except the balances (get_balances).
-
-	period="month" uses bs_year/bs_month (default: the current BS month);
-	period="year" uses fiscal_year (default: the fiscal year of today).
-	Raises PermissionError for a company or branch the user may not see.
-	"""
+def get_board(fiscal_years=None, force=0):
+	"""Every figure on the Accounting board except the balances (get_balances)."""
 	frappe.only_for(ROLES)
-	key = "accounting_dashboard:v1:" + frappe.as_json(
-		[frappe.session.user, company, branch, period, bs_year, bs_month, fiscal_year], indent=None
+	years, picked = tl.timeline(fiscal_years)
+	companies = tl.companies_for_user()
+	if not companies:
+		frappe.throw(_("You do not have access to any company."))
+	return tl.cached(["accounting_board:v1", picked], lambda: _board(years, picked, companies), force)
+
+
+def _board(years, picked, companies):
+	out = tl.header(years, picked, companies)
+	through = tl.data_through(years)
+	first, _last = tl.span(years, through)
+	ranges = tl.date_ranges(years, picked, through)
+	co_ix = tl.company_index(companies)
+	names = [c["name"] for c in companies]
+
+	branches = frappe.get_list(
+		"Branch", filters={"custom_company": ["in", names]}, fields=["name", "branch", "custom_company"], order_by="custom_company, branch"
 	)
-	if not cint(force):
-		cached = frappe.cache.get_value(key)
-		if cached:
-			return cached
-	out = _build(company, branch, period, bs_year, bs_month, fiscal_year)
-	out["generated_at"] = frappe.utils.now()
-	frappe.cache.set_value(key, out, expires_in_sec=CACHE_SECONDS.get(period, CACHE_SECONDS["month"]))
-	return out
+	br_ix = {b.name: i for i, b in enumerate(branches)}
+	out["branches"] = [{"name": b.name, "label": b.branch or b.name, "co": co_ix.get(b.custom_company, -1)} for b in branches]
 
+	out["can_read_pe"] = bool(frappe.has_permission("Payment Entry", "read"))
+	out["can_read_je"] = bool(frappe.has_permission("Journal Entry", "read"))
+	keys = (co_ix, br_ix)
 
-def _build(company, branch, period, bs_year, bs_month, fiscal_year):
-	scope = _scope(company, branch)
-	window = _period(period, bs_year, bs_month, fiscal_year)
-	can_read_pe = frappe.has_permission("Payment Entry", "read")
-	can_read_je = frappe.has_permission("Journal Entry", "read")
-	out = {
-		"title": _("Accounting"),
-		"today": _today_label(),
-		"period": window["public"],
-		"companies": scope["all_companies"],
-		"branches": scope["all_branches"],
-		"company": company or "",
-		"branch": branch or "",
-		"can_read_pe": can_read_pe,
-		"can_read_je": can_read_je,
-	}
-	if not scope["companies"]:
-		return out
+	out["pe"], out["accounts"], out["account_names"], out["parties"], out["party_names"] = [], [], [], [], []
+	if out["can_read_pe"]:
+		out["pe"] = _payment_days(names, first, through, keys)
+		out["accounts"], out["account_names"] = _by_account(names, ranges, keys)
+		out["parties"], out["party_names"] = _by_party(names, ranges, keys)
 
-	if can_read_pe:
-		out["totals"] = {
-			"now": _pe_totals(scope, window["start"], window["end"]),
-			"before": _pe_totals(scope, window["prev_start"], window["compare_end"]),
-		}
-		out["trend"] = {pt: _trend(scope, window, pt) for pt in FLOWS}
-		out["accounts"] = {pt: _by_account(scope, window, pt) for pt in FLOWS}
-		out["parties"] = {pt: _top_parties(scope, window, pt) for pt in FLOWS}
-		out["by_company"] = _by_company(scope, window) if len(scope["companies"]) > 1 else []
-	if can_read_je:
-		out["journals"] = _journals(scope, window)
+	out["jv"], out["jv_types"] = [], []
+	if out["can_read_je"]:
+		out["jv"], out["jv_types"] = _journal_days(names, first, through, keys)
 	return out
 
 
@@ -130,66 +111,47 @@ def _build(company, branch, period, bs_year, bs_month, fiscal_year):
 # Payment Entries
 # ---------------------------------------------------------------------------
 
-def _pe_filters(scope, start, end, payment_type=None):
-	filters = _base_filters("Payment Entry", scope) + [_between("Payment Entry", start, end)]
+def _branch_fields(doctype):
+	"""(select field, group-by suffix) for the branch, empty when the doctype has none."""
+	if frappe.get_meta(doctype).has_field("custom_branch"):
+		return ["custom_branch as br"], ", custom_branch"
+	return [], ""
+
+
+def _pe_filters(names, start, end, payment_type=None):
+	filters = [
+		["Payment Entry", "company", "in", names],
+		["Payment Entry", "docstatus", "=", 1],
+		["Payment Entry", "posting_date", "between", [str(start), str(end)]],
+	]
 	if payment_type:
 		filters.append(["Payment Entry", "payment_type", "=", payment_type])
+	else:
+		filters.append(["Payment Entry", "payment_type", "in", KINDS])
 	return filters
 
 
-def _pe_totals(scope, start, end):
-	"""Money in, out and moved between our own accounts, with entry counts."""
+def _payment_days(names, start, end, keys):
+	"""Money in, out and moved between own accounts per day, company and branch."""
+	co_ix, br_ix = keys
+	br_f, br_g = _branch_fields("Payment Entry")
 	rows = frappe.get_list(
 		"Payment Entry",
-		filters=_pe_filters(scope, start, end),
+		filters=_pe_filters(names, start, end),
 		fields=[
-			"payment_type",
-			"count(name) as entries",
-			"count(distinct party) as parties",
-			"sum(base_received_amount) as received",
-			"sum(base_paid_amount) as paid",
+			"posting_date", "company", *br_f, "payment_type",
+			"sum(base_received_amount) as received", "sum(base_paid_amount) as paid", "count(name) as entries",
 		],
-		group_by="payment_type",
+		group_by="posting_date, company, payment_type" + br_g,
 		order_by=None,
 	)
-	by_type = {r.payment_type: r for r in rows}
-
-	def pick(payment_type, field):
-		row = by_type.get(payment_type)
-		return flt(row.get(field)) if row else 0.0
-
-	received = pick("Receive", "received")
-	paid = pick("Pay", "paid")
-	return {
-		"received": received,
-		"paid": paid,
-		"net": received - paid,
-		"receipts": cint(pick("Receive", "entries")),
-		"payments": cint(pick("Pay", "entries")),
-		"payers": cint(pick("Receive", "parties")),
-		"payees": cint(pick("Pay", "parties")),
-		"transfer": pick("Internal Transfer", "paid"),
-		"transfers": cint(pick("Internal Transfer", "entries")),
-	}
-
-
-def _daily(scope, start, end, payment_type):
-	amount = FLOWS[payment_type]["amount"]
-	rows = frappe.get_list(
-		"Payment Entry",
-		filters=_pe_filters(scope, start, end, payment_type),
-		fields=["posting_date", f"sum({amount}) as amount", "count(name) as entries"],
-		group_by="posting_date",
-		order_by=None,
-	)
-	return {str(r.posting_date): (flt(r.amount), cint(r.entries)) for r in rows}
-
-
-def _trend(scope, window, payment_type):
-	"""Money in (or out) per BS day / BS month, with the previous window under it."""
-	now = _daily(scope, window["start"], window["end"], payment_type)
-	before = _daily(scope, window["prev_start"], window["prev_end"], payment_type)
-	return _buckets(now, before, window)
+	out = []
+	for r in rows:
+		if r.company not in co_ix:
+			continue
+		amount = r.received if r.payment_type == "Receive" else r.paid  # a transfer counts what left
+		out.append([tl.iso(r.posting_date), co_ix[r.company], br_ix.get(r.get("br"), -1), KINDS.index(r.payment_type), flt(amount, 2), r.entries])
+	return out
 
 
 def _account_label(account):
@@ -200,103 +162,88 @@ def _account_label(account):
 	return " - ".join(parts) or account
 
 
-def _by_account(scope, window, payment_type):
-	"""The bank / cash accounts money came into (Receive) or went out of (Pay)."""
-	flow = FLOWS[payment_type]
-	rows = frappe.get_list(
-		"Payment Entry",
-		filters=_pe_filters(scope, window["start"], window["end"], payment_type),
-		fields=[f"{flow['account']} as account", f"sum({flow['amount']}) as amount", "count(name) as entries"],
-		group_by=flow["account"],
-		order_by=None,
-	)
-	rows = sorted(rows, key=lambda r: -flt(r.amount))
-	out = [
-		{"label": _account_label(r.account), "title": r.account, "value": flt(r.amount), "entries": cint(r.entries)}
-		for r in rows[:TOP_N]
-	]
-	rest = rows[TOP_N:]
-	if rest:
-		out.append(
-			{
-				"label": _("{0} other accounts").format(len(rest)),
-				"value": sum(flt(r.amount) for r in rest),
-				"entries": sum(cint(r.entries) for r in rest),
-				"muted": True,
-			}
-		)
-	return out
+def _by_account(names, ranges, keys):
+	"""The bank / cash accounts money came into (Receive) or went out of (Pay), over the picked years."""
+	co_ix, br_ix = keys
+	br_f, br_g = _branch_fields("Payment Entry")
+	sums, acc_ix, acc_names = {}, {}, []
+	for kind, flow in FLOWS.items():
+		for a, b in ranges:
+			for r in frappe.get_list(
+				"Payment Entry",
+				filters=_pe_filters(names, a, b, kind),
+				fields=["company", *br_f, f"{flow['account']} as account", f"sum({flow['amount']}) as amount", "count(name) as entries"],
+				group_by=f"company, {flow['account']}" + br_g,
+				order_by=None,
+			):
+				if r.account not in acc_ix:
+					acc_ix[r.account] = len(acc_names)
+					acc_names.append([r.account, _account_label(r.account)])
+				k = (co_ix.get(r.company, -1), br_ix.get(r.get("br"), -1), KINDS.index(kind), acc_ix[r.account])
+				v = sums.setdefault(k, [0.0, 0])
+				v[0] += flt(r.amount)
+				v[1] += r.entries
+	return [[*k, flt(v[0], 2), v[1]] for k, v in sums.items()], acc_names
 
 
-def _top_parties(scope, window, payment_type):
-	"""Who paid us the most (Receive) / whom we paid the most (Pay)."""
-	flow = FLOWS[payment_type]
-	rows = frappe.get_list(
-		"Payment Entry",
-		filters=_pe_filters(scope, window["start"], window["end"], payment_type) + [["Payment Entry", "party", "is", "set"]],
-		fields=["party_type", "party", "party_name", f"sum({flow['amount']}) as amount", "count(name) as entries"],
-		group_by="party_type, party",
-		order_by=f"sum({flow['amount']}) desc",
-		limit=TOP_N,
-	)
-	return [
-		{"label": r.party_name or r.party, "title": f"{r.party_type}: {r.party}", "value": flt(r.amount), "entries": cint(r.entries)}
-		for r in rows
-	]
+def _by_party(names, ranges, keys):
+	"""Who paid us (Receive) / whom we paid (Pay), over the picked years.
 
-
-def _by_company(scope, window):
-	rows = frappe.get_list(
-		"Payment Entry",
-		filters=_pe_filters(scope, window["start"], window["end"]),
-		fields=["company", "payment_type", "sum(base_received_amount) as received", "sum(base_paid_amount) as paid"],
-		group_by="company, payment_type",
-		order_by=None,
-	)
-	totals = {}
-	for r in rows:
-		t = totals.setdefault(r.company, {"received": 0.0, "paid": 0.0})
-		if r.payment_type == "Receive":
-			t["received"] += flt(r.received)
-		elif r.payment_type == "Pay":
-			t["paid"] += flt(r.paid)
-	return sorted(
-		(
-			{
-				"company": company,
-				"label": scope["abbr"].get(company) or company,
-				"title": company,
-				"value": t["received"],
-				"paid": t["paid"],
-			}
-			for company, t in totals.items()
-		),
-		key=lambda x: -x["value"],
-	)
+	Every party is sent, not only the largest, so the tiles can count the
+	distinct payers and payees for any company / branch pick.
+	"""
+	co_ix, br_ix = keys
+	br_f, br_g = _branch_fields("Payment Entry")
+	sums, party_ix, party_names = {}, {}, []
+	for kind, flow in FLOWS.items():
+		for a, b in ranges:
+			for r in frappe.get_list(
+				"Payment Entry",
+				filters=_pe_filters(names, a, b, kind) + [["Payment Entry", "party", "is", "set"]],
+				fields=["company", *br_f, "party_type", "party", "max(party_name) as pname", f"sum({flow['amount']}) as amount", "count(name) as entries"],
+				group_by="company, party_type, party" + br_g,
+				order_by=None,
+			):
+				key = (r.party_type, r.party)
+				if key not in party_ix:
+					party_ix[key] = len(party_names)
+					party_names.append([r.party_type, r.party, r.pname or r.party])
+				k = (co_ix.get(r.company, -1), br_ix.get(r.get("br"), -1), KINDS.index(kind), party_ix[key])
+				v = sums.setdefault(k, [0.0, 0])
+				v[0] += flt(r.amount)
+				v[1] += r.entries
+	return [[*k, flt(v[0], 2), v[1]] for k, v in sums.items()], party_names
 
 
 # ---------------------------------------------------------------------------
 # Journal Entries
 # ---------------------------------------------------------------------------
 
-def _journals(scope, window):
-	"""Submitted Journal Entries in the period, by JV Type."""
+def _journal_days(names, start, end, keys):
+	"""Submitted Journal Entries per day, company, branch and JV Type."""
+	co_ix, br_ix = keys
+	br_f, br_g = _branch_fields("Journal Entry")
 	rows = frappe.get_list(
 		"Journal Entry",
-		filters=_base_filters("Journal Entry", scope) + [_between("Journal Entry", window["start"], window["end"])],
-		fields=["custom_p_type as jv_type", "count(name) as entries", "sum(total_debit) as amount"],
-		group_by="custom_p_type",
+		filters=[
+			["Journal Entry", "company", "in", names],
+			["Journal Entry", "docstatus", "=", 1],
+			["Journal Entry", "posting_date", "between", [str(start), str(end)]],
+		],
+		fields=["posting_date", "company", *br_f, "custom_p_type as jv_type", "count(name) as entries", "sum(total_debit) as debit"],
+		group_by="posting_date, company, custom_p_type" + br_g,
 		order_by=None,
 	)
-	types = sorted(
-		({"label": r.jv_type or _("No JV Type"), "value": flt(r.amount), "entries": cint(r.entries)} for r in rows),
-		key=lambda x: -x["entries"],
-	)
-	return {
-		"entries": sum(t["entries"] for t in types),
-		"amount": sum(t["value"] for t in types),
-		"types": types,
-	}
+	type_ix, types, out = {}, [], []
+	for r in rows:
+		if r.company not in co_ix:
+			continue
+		label = r.jv_type or _("No JV Type")
+		if label not in type_ix:
+			type_ix[label] = len(types)
+			types.append(label)
+		out.append([tl.iso(r.posting_date), co_ix[r.company], br_ix.get(r.get("br"), -1), type_ix[label], r.entries, flt(r.debit, 2)])
+	return out, types
 
 
 # ---------------------------------------------------------------------------
@@ -304,34 +251,30 @@ def _journals(scope, window):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist()
-def get_balances(company=None, force=0):
-	"""Cash and bank balances up to today, per company and per account.
+def get_balances(fiscal_years=None, force=0):
+	"""Cash and bank balances up to today, per company and account.
 
-	Separate from get_dashboard so the page does not wait for the ledger.
-	Branch is not applied: a bank account belongs to a company, not a branch.
+	Separate from get_board so the page does not wait for the ledger. Not
+	tied to the fiscal-year pick (`fiscal_years` is accepted because the board
+	sends it with every call). Returns {"accounts": [[company, cash_or_bank,
+	label, account, balance]]}, company = index into the board's companies.
 	"""
 	frappe.only_for(ROLES)
 	if not frappe.has_permission("GL Entry", "read"):
 		frappe.throw(_("Not permitted to read the ledger"), frappe.PermissionError)
-	companies = _scope(company, None)["companies"]
-	key = "accounting_dashboard:balances:v1:" + frappe.as_json([frappe.session.user, company], indent=None)
-	if not cint(force):
-		cached = frappe.cache.get_value(key)
-		if cached:
-			return cached
-	out = _balances(companies)
-	out["generated_at"] = frappe.utils.now()
-	frappe.cache.set_value(key, out, expires_in_sec=BALANCE_CACHE_SECONDS)
-	return out
+	companies = tl.companies_for_user()
+	return tl.cached(["accounting_balances:v2", today()], lambda: _balances(companies), force)
 
 
 def _balances(companies):
-	if not companies:
-		return {"cash": 0.0, "bank": 0.0, "accounts": []}
+	names = [c["name"] for c in companies]
+	co_ix = tl.company_index(companies)
+	if not names:
+		return {"accounts": []}
 	accounts = frappe.get_all(
 		"Account",
 		filters={
-			"company": ["in", companies],
+			"company": ["in", names],
 			"is_group": 0,
 			"root_type": "Asset",
 			"account_type": ["in", ["Cash", "Bank"]],
@@ -343,7 +286,7 @@ def _balances(companies):
 	company_names = {c.lower() for c in frappe.get_all("Company", pluck="name")}
 	accounts = [a for a in accounts if (a.account_name or "").strip().lower() not in company_names]
 	if not accounts:
-		return {"cash": 0.0, "bank": 0.0, "accounts": []}
+		return {"accounts": []}
 
 	# fin_stmt_agg_index (company, account, posting_date, is_cancelled, …, debit,
 	# credit) covers this query: ~2-5 s on mysite1's 5.6M GL rows, against
@@ -355,28 +298,22 @@ def _balances(companies):
 			where company in %(companies)s and account in %(accounts)s
 				and posting_date <= %(today)s and is_cancelled = 0
 			group by account""",
-			{"companies": companies, "accounts": [a.name for a in accounts], "today": getdate(today())},
+			{"companies": names, "accounts": [a.name for a in accounts], "today": getdate(today())},
 		)
 	)
-	abbr = dict(frappe.get_all("Company", fields=["name", "abbr"], as_list=True))
 	rows = [
-		{
-			"account": a.name,
-			"label": _account_label(a.name),
-			"type": a.account_type,
-			"company": abbr.get(a.company, a.company),
-			"balance": flt(balances.get(a.name)),
-		}
+		[
+			co_ix[a.company],
+			BALANCE_CASH if a.account_type == "Cash" else BALANCE_BANK,
+			_account_label(a.name),
+			a.name,
+			flt(balances.get(a.name), 2),
+		]
 		for a in accounts
 		if flt(balances.get(a.name))
 	]
-	rows.sort(key=lambda r: -abs(r["balance"]))
-	return {
-		"cash": sum(r["balance"] for r in rows if r["type"] == "Cash"),
-		"bank": sum(r["balance"] for r in rows if r["type"] == "Bank"),
-		"accounts": rows[:TOP_N],
-		"more": max(0, len(rows) - TOP_N),
-	}
+	rows.sort(key=lambda r: -abs(r[4]))
+	return {"accounts": rows, "as_of": today()}
 
 
 # ---------------------------------------------------------------------------

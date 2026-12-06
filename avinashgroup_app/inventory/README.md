@@ -8,8 +8,8 @@ ERPNext's own `erpnext.stock` module.
 
 | What | Where |
 | --- | --- |
-| Data (whitelisted) | `stock_dashboard.get_dashboard(company, period, …)`, `stock_dashboard.get_menu()` (reports list) |
-| Page script | `public/js/stock_dashboard.js` (styles: `public/css/trade_dashboard.css`, `.mode-stock`) |
+| Data (whitelisted) | `stock_dashboard.get_board(fiscal_years, force)`, `stock_dashboard.get_menu()` (reports list) |
+| Page script | `public/js/stock_dashboard.js` (a `board_kit` spec, styled by `css/ceo_dashboard.css` + `css/board_kit.css`) |
 | Placement on the workspace | `public/js/trade_workspace.js`, loaded from `app_include_js` in `hooks.py` |
 
 Movement only (gas out / in in Kg, by voucher, warehouse, company) — no stock

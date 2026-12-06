@@ -1,0 +1,61 @@
+/* Board kit (public/js/board_kit.js): only what the module dashboards need on
+   top of css/ceo_dashboard.css, which they load as-is so every colour, tile,
+   card and zone is the CEO Dashboard's own. Keep this file small: a style
+   that belongs to every board belongs in the CEO sheet's look, not here. */
+
+/* On a stock workspace the board sits above the workspace's own blocks. */
+.board-host { margin: 4px 0 28px; }
+/* The workspace scrolls inside .layout-main-section-wrapper, which already
+   starts below the navbar: the CEO's navbar offset would push the sticky bar
+   down onto the tiles, so it sticks 6px from that panel's top instead. */
+.board-host .ceo-filters { top: 6px; }
+
+/* HR workspace: HRMS's "Let's Set Up the Human Resource Module" box is done
+   setup; the board's "Employee data missing" card is the checklist now. */
+.hr-workspace-has-dashboard .ce-block:has(.onboarding-widget-box) { display: none; }
+
+/* Four or fewer top tiles: the hero a little wider, the rest even. */
+.ceo-kpis.ceo-top.board-four { grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1000px) { .ceo-kpis.ceo-top.board-four { grid-template-columns: 1fr 1fr; } }
+
+/* Reports: groups of links, each opening the desk's report page in a new tab. */
+.board-repsearch { max-width: 320px; margin-bottom: 14px; }
+/* Unlike the short dropdown "Find" label, this is the only cue for the
+   reports search, so keep it clearly readable on the light workspace. */
+.board-repsearch::placeholder { color: #222; opacity: 1; }
+[data-theme="dark"] .board-repsearch::placeholder { color: #e7edf5; }
+/* Same for the box: a black border so it stands out like its label. */
+.board-repsearch { border-color: #222; }
+[data-theme="dark"] .board-repsearch { border-color: #e7edf5; }
+.board-repgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 22px; }
+.board-repgroup h4 { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; font-weight: 600; color: var(--ceo-ink-2); margin: 6px 0 6px; }
+.board-rep {
+	display: flex; justify-content: space-between; align-items: center; gap: 8px;
+	padding: 6px 8px; margin: 0 -8px; border-radius: 8px;
+	color: var(--ceo-ink); text-decoration: none; font-size: 13.5px;
+}
+.board-rep span { color: var(--ceo-ink-3); font-size: 12px; opacity: 0; transition: opacity .15s; }
+.board-rep:hover, .board-rep:focus-visible { background: var(--ceo-wash); color: var(--ceo-ink); text-decoration: none; }
+.board-rep:hover span, .board-rep:focus-visible span { opacity: 1; }
+.board-rep[hidden], .board-repgroup[hidden] { display: none; }
+
+/* Plain figure lists (HR: who is away, what is due). */
+.board-list { list-style: none; margin: 0; padding: 0; }
+.board-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ceo-line); font-size: 13.5px; }
+.board-list li:last-child { border-bottom: 0; }
+.board-list li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-list small { color: var(--ceo-ink-2); margin-left: 6px; }
+.board-list b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.board-note { font-size: 13px; color: var(--ceo-ink-2); margin: 10px 0 0; line-height: 1.45; }
+
+/* Payroll month close: one mark per step (HR). */
+.board-step { font-weight: 650; white-space: nowrap; }
+.board-step.done { color: var(--ceo-good); }
+.board-step.draft { color: var(--ceo-warn-ink, #b06d00); }
+.board-step.todo { color: var(--ceo-ink-3); }
+.board-step.none { color: var(--ceo-ink-3); opacity: .6; }
+.board-step small { font-weight: 500; color: var(--ceo-ink-2); }
+
+@media print {
+	.board-reports { display: none !important; }
+}

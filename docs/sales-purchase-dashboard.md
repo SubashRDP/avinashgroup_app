@@ -1,5 +1,10 @@
 # Selling & Buying dashboards
 
+> **2026-12-02:** rebuilt in the CEO Dashboard's style on `board_kit`
+> (`get_board`, `public/js/trade_dashboard.js`); see `docs/module-dashboards.md`.
+> The month / hero layout below describes the old board (`get_dashboard`),
+> whose Python is still in `dashboard.py` but no longer called by the page.
+
 Dashboards at the top of the stock **Selling** (`/app/selling`) and **Buying**
 (`/app/buying`) workspaces, in the same style as the HR Dashboard on `/app/hr`.
 Code: `avinashgroup_app/sales_purchase/` (see its README for entry points).

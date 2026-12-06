@@ -7,8 +7,8 @@ The Selling and Buying dashboards shown at the top of the stock **Selling**
 
 | What | Where |
 | --- | --- |
-| Data (whitelisted) | `dashboard.get_dashboard(mode, company, branch, period, …)` and `dashboard.get_menu(mode)` (the reports list) |
-| Page script | `public/js/trade_dashboard.js` (+ `public/css/trade_dashboard.css`) |
+| Data (whitelisted) | `dashboard.get_board(mode, fiscal_years, force)` (the CEO-style board, see `board_kit/README.md`) and `dashboard.get_menu(mode)` (the reports list); the old `get_dashboard` is still in the file but no page calls it |
+| Page script | `public/js/trade_dashboard.js` (a `board_kit` spec, styled by `css/ceo_dashboard.css` + `css/board_kit.css`) |
 | Placement on the workspace | `public/js/trade_workspace.js`, loaded from `app_include_js` in `hooks.py` |
 
 `mode` is `selling` or `buying`. The two sides share one implementation;

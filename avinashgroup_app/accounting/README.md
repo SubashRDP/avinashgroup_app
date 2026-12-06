@@ -7,8 +7,8 @@ The Accounting dashboard shown at the top of the stock **Accounting** workspace
 
 | What | Where |
 | --- | --- |
-| Data (whitelisted) | `accounting_dashboard.get_dashboard(company, branch, period, …)`, `accounting_dashboard.get_balances(company)` (cash and bank, second call), `accounting_dashboard.get_menu()` (reports list) |
-| Page script | `public/js/accounting_dashboard.js` (styles: `public/css/trade_dashboard.css`, `.mode-accounting`) |
+| Data (whitelisted) | `accounting_dashboard.get_board(fiscal_years, force)`, `accounting_dashboard.get_balances(fiscal_years, force)` (cash and bank, second call), `accounting_dashboard.get_menu()` (reports list) |
+| Page script | `public/js/accounting_dashboard.js`, a spec for `public/js/board_kit.js` (styles: `css/ceo_dashboard.css` + `css/board_kit.css`) |
 | Placement on the workspace | `public/js/trade_workspace.js`, loaded from `app_include_js` in `hooks.py` |
 
 Periods, company / branch scope and the trend's columns come from
