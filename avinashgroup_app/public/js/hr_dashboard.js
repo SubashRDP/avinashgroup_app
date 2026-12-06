@@ -18,7 +18,6 @@
 	const STORE_KEY = "hr-dashboard";
 	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
 	const num = (v) => format_number(v || 0, null, 0);
-	const money = (v) => "Rs " + format_number(Math.round(v || 0), null, 0);
 
 	// Small line icons, drawn on a 24px grid (stroke = currentColor).
 	const ICONS = {
@@ -276,13 +275,10 @@
 				<section class="hrd-kpis">${this.kpis(d)}</section>
 				<section class="hrd-grid">
 					<div class="hrd-col">
-						${this.close_card(d)}
 						${this.attendance_card(d)}
-						${this.payroll_card(d)}
 						${this.headcount_card(d)}
 					</div>
 					<div class="hrd-col hrd-side">
-						${this.due_card(d)}
 						${this.actions_card()}
 						${this.attention_card(d)}
 						${this.decisions_card(d)}
@@ -320,7 +316,7 @@
 		}
 
 		kpis(d) {
-			const a = d.attendance, h = d.headcount, pay = d.payroll;
+			const a = d.attendance, h = d.headcount;
 			const late_share = a.marked ? Math.round((100 * a.late) / a.marked) : 0;
 			const tiles = [
 				{ tone: "blue", ic: "people", label: __("Employees"), value: num(h.active),
@@ -336,10 +332,6 @@
 				{ tone: "violet", ic: "calendar", label: __("Today"), value: num(d.today.punched),
 					sub: `${__("punched in")} · ${num(d.today.on_leave)} ${__("on leave")}`,
 					route: ["List", "Employee Checkin"] },
-				pay && { tone: "rose", ic: "wallet", label: __("Net payroll"), value: pay.slips ? money(pay.net) : "—",
-					sub: pay.slips ? `${num(pay.slips)} ${__("slips")}${pay.draft_slips ? " · " + pay.draft_slips + " " + __("draft") : ""}`
-						: pay.draft_slips ? `${pay.draft_slips} ${__("draft slips")}` : __("Not run for this month"),
-					route: ["List", "Salary Slip"], opts: { start_date: d.period.start } },
 			].filter(Boolean);
 			this.kpi_routes = tiles;
 			return tiles
@@ -350,33 +342,6 @@
 					<span class="hrd-kpi-sub">${t.sub}</span>
 				</button>`)
 				.join("");
-		}
-
-		// Month close: the steps from punches to the bank, one row per paying company.
-		close_card(d) {
-			const rows = d.month_close;
-			if (!rows || !rows.length) return "";
-			const heads = rows[0].steps.map((s) => `<th>${esc(s.label)}</th>`).join("");
-			const glyph = { done: "check", draft: "clock", todo: "", none: "" };
-			const word = { done: __("Done"), draft: __("Draft"), todo: __("To do"), none: "—" };
-			const body = rows
-				.map((r) => {
-					const done = r.steps.filter((s) => s.state === "done" || s.state === "none").length;
-					return `<tr>
-						<th scope="row"><strong>${esc(r.abbr)}</strong><small>${done}/${r.steps.length}</small></th>
-						${r.steps
-							.map((s) => `<td><span class="step step-${s.state}" title="${esc(s.label)}: ${s.state === "none" ? __("nothing this month") : word[s.state]}">
-								${glyph[s.state] ? icon(glyph[s.state]) : ""}<b>${s.note ? esc(s.note) : word[s.state]}</b></span></td>`)
-							.join("")}
-					</tr>`;
-				})
-				.join("");
-			return `<article class="hrd-card">
-				<div class="hrd-card-head"><div><h3>${__("Month close")}</h3>
-					<p>${__("Where each company is in closing {0}", [esc(d.period.label)])}</p></div>
-					<a href="/app/payroll-entry">${__("Payroll entries")} →</a></div>
-				<div class="hrd-table-wrap"><table class="hrd-close"><thead><tr><th></th>${heads}</tr></thead><tbody>${body}</tbody></table></div>
-			</article>`;
 		}
 
 		attendance_card(d) {
@@ -416,30 +381,6 @@
 			this.resize.observe($box[0]);
 		}
 
-		payroll_card(d) {
-			const p = d.payroll;
-			if (!p) return "";
-			if (!p.slips) {
-				return `<article class="hrd-card">
-					<div class="hrd-card-head"><div><h3>${__("Payroll")}</h3><p>${esc(d.period.label)}</p></div>
-					<a href="/app/payroll-entry/new">${__("Run payroll")} →</a></div>
-					${this.empty(p.draft_slips ? __("{0} salary slips are still in draft.", [p.draft_slips]) : __("Payroll has not been run for {0}.", [d.period.label]))}
-				</article>`;
-			}
-			const max = Math.max(...p.by_cost_center.map((c) => c.amount));
-			return `<article class="hrd-card">
-				<div class="hrd-card-head"><div><h3>${__("Payroll")}</h3><p>${__("Submitted salary slips, {0}", [esc(d.period.label)])}</p></div>
-					<a href="/app/salary-slip?start_date=${d.period.start}">${__("View slips")} →</a></div>
-				<div class="hrd-money">
-					<div><span>${__("Gross")}</span><strong>${money(p.gross)}</strong></div>
-					<div><span>${__("Deductions")}</span><strong>${money(p.deduction)}</strong></div>
-					<div class="is-net"><span>${__("Net pay")}</span><strong>${money(p.net)}</strong></div>
-				</div>
-				<h4>${__("Gross by cost centre")}</h4>
-				${this.bar_list(p.by_cost_center.map((c) => ({ label: c.label, value: c.amount, text: money(c.amount) })), max)}
-			</article>`;
-		}
-
 		headcount_card(d) {
 			const rows = d.headcount.by_company;
 			if (rows.length < 2) return ""; // one company: the Employees tile already says it
@@ -458,36 +399,10 @@
 				.join("")}</ul>`;
 		}
 
-		// Deadlines the law sets on this month's payroll, soonest first.
-		due_card(d) {
-			const s = d.statutory;
-			if (!s || (!s.deposits.length && !s.dashain)) return "";
-			const left = (n) =>
-				n < 0 ? `<b class="due due-late">${__("{0} days late", [-n])}</b>`
-				: n === 0 ? `<b class="due due-soon">${__("today")}</b>`
-				: `<b class="due ${n <= 7 ? "due-soon" : ""}">${__("{0} days", [n])}</b>`;
-			const deposits = s.deposits
-				.slice()
-				.sort((a, b) => a.days_left - b.days_left)
-				.map((x) => `<li>${icon("bank")}<span><strong>${esc(x.label)} · ${money(x.amount)}</strong>
-					<small>${__("{0} salary, deposit by {1}", [esc(x.for_month), esc(x.due_bs)])}</small></span>${left(x.days_left)}</li>`)
-				.join("");
-			const dash = s.dashain
-				? `<li>${icon("gift")}<span><strong>${__("Dashain allowance")}</strong>
-					<small>${__("Pay before {0}", [esc(s.dashain.deadline_bs)])}</small></span>
-					${left(s.dashain.days_left)}</li>`
-				: "";
-			return `<article class="hrd-card hrd-due">
-				<h3 class="hrd-eyebrow">${__("Due soon")}</h3>
-				<ul class="hrd-events">${deposits}${dash}</ul>
-			</article>`;
-		}
-
 		actions_card() {
 			const actions = [
 				["calendar", __("Apply leave"), "/app/leave-application/new", "tone-green"],
 				["clock", __("Attendance"), "/app/query-report/Monthly Attendance BS", "tone-blue"],
-				["wallet", __("Run payroll"), "/app/payroll-entry/new", "tone-rose"],
 				["people", __("New employee"), "/app/employee/new", "tone-violet"],
 			];
 			return `<article class="hrd-card">
@@ -617,7 +532,6 @@
 			});
 			$m.find("[data-gap]").on("click", (e) => {
 				const g = d.gaps.items[$(e.currentTarget).data("gap")];
-				if (g.field === "salary_structure_assignment") return frappe.set_route("List", "Salary Structure Assignment");
 				const opts = { status: "Active" };
 				if (this.company) opts.company = this.company;
 				if (g.field === "custom_ot_eligibility") {

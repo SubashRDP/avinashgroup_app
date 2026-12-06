@@ -467,18 +467,20 @@ window.avinash_board = (function () {
 		}
 
 		// -------------------------------------------------------- layout
+		// A zone title is text, or a function of the context (e.g. the payroll month's name).
+		const zoneTitle = (z) => (typeof z.title === "function" ? z.title(ctx()) : __(z.title));
 		function layout() {
-			const zoneHead = (title) => `<span class="ceo-zone-key" aria-hidden="true"></span><h2>${esc(__(title))}</h2>`;
+			const zoneHead = (z) => `<span class="ceo-zone-key" aria-hidden="true"></span><h2>${esc(zoneTitle(z))}</h2>`;
 			const card = (c) => `<section class="ceo-card ${c.span || "span-12"}" data-card="${esc(c.name)}"><header><div><h3 data-title="${esc(c.name)}">${esc(__(c.title || ""))}</h3></div>${tools(c)}</header><div class="ceo-body" data-slot="${esc(c.name)}"></div></section>`;
 			return `
 				<div class="ceo-kpis six ceo-top" data-slot="kpis"></div>
 				${(spec.zones || []).map((z) => `<section class="ceo-zone" data-zone="${esc(z.zone || z.key)}" data-anchor="${esc(z.key)}">
-					<div class="ceo-section">${zoneHead(z.title)}<span data-slot="zone-${esc(z.key)}"></span></div>
+					<div class="ceo-section">${zoneHead(z)}<span data-slot="zone-${esc(z.key)}"></span></div>
 					${z.kpis ? `<div class="ceo-kpis small" data-slot="kpis-${esc(z.key)}"></div>` : ""}
 					<div class="ceo-grid">${(z.cards || []).map(card).join("")}</div>
 				</section>`).join("")}
 				${spec.reports ? `<section class="ceo-zone board-reports" data-zone="${esc(spec.reports.zone || "cust")}" data-anchor="reports" hidden>
-					<div class="ceo-section">${zoneHead(__(spec.reports.title || "Reports"))}</div>
+					<div class="ceo-section">${zoneHead({ title: spec.reports.title || "Reports" })}</div>
 					<div class="ceo-grid"><section class="ceo-card span-12"><div class="ceo-body" data-slot="reports"></div></section></div>
 				</section>` : ""}`;
 		}
@@ -518,7 +520,7 @@ window.avinash_board = (function () {
 		}
 
 		function navButtons() {
-			return (spec.zones || []).filter((z) => !(z.hidden && z.hidden(ctx()))).map((z) => `<button data-act="goto" data-val="${esc(z.key)}" data-zone="${esc(z.zone || z.key)}"><i aria-hidden="true"></i>${esc(__(z.title))}</button>`).join("")
+			return (spec.zones || []).filter((z) => !(z.hidden && z.hidden(ctx()))).map((z) => `<button data-act="goto" data-val="${esc(z.key)}" data-zone="${esc(z.zone || z.key)}"><i aria-hidden="true"></i>${esc(zoneTitle(z))}</button>`).join("")
 				+ (spec.reports && st.reports && st.reports.length ? `<button data-act="goto" data-val="reports" data-zone="${esc(spec.reports.zone || "cust")}"><i aria-hidden="true"></i>${esc(__(spec.reports.title || "Reports"))}</button>` : "");
 		}
 		function periodRange() {

@@ -14,6 +14,12 @@
    setup; the board's "Employee data missing" card is the checklist now. */
 .hr-workspace-has-dashboard .ce-block:has(.onboarding-widget-box) { display: none; }
 
+/* Payroll workspace: the board shows payroll month by month, so HRMS's setup
+   checklist and its "Outgoing Salary" chart are hidden there (trade_workspace.js
+   sets the class on the Payroll page only). */
+.board-ws-payroll .ce-block:has(.onboarding-widget-box),
+.board-ws-payroll .ce-block:has(.dashboard-widget-box) { display: none; }
+
 /* Four or fewer top tiles: the hero a little wider, the rest even. */
 .ceo-kpis.ceo-top.board-four { grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1000px) { .ceo-kpis.ceo-top.board-four { grid-template-columns: 1fr 1fr; } }
@@ -48,7 +54,39 @@
 .board-list b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .board-note { font-size: 13px; color: var(--ceo-ink-2); margin: 10px 0 0; line-height: 1.45; }
 
-/* Payroll month close: one mark per step (HR). */
+/* Payroll "This month": the Run payroll / Payroll entries links under the table. */
+.board-links { display: flex; gap: 20px; flex-wrap: wrap; }
+.board-links a { font-weight: 600; color: var(--ceo-ink); }
+.board-list a { color: var(--ceo-ink); }
+
+/* Payroll: earlier months not finished, and deposits past their due date. */
+.board-warn { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: var(--ceo-bad-bg); }
+.board-warn > p { margin: 0 0 4px; font-weight: 650; color: var(--ceo-bad); font-size: 13.5px; }
+.board-warn .board-list li { padding: 4px 0; border: 0; }
+.board-warn .board-list small { color: var(--ceo-ink); }
+/* A list whose second line must stay readable (deposit due dates): wrap it. */
+.board-wrap li > span:first-child { white-space: normal; }
+.board-wrap small { display: block; margin: 2px 0 0; }
+.board-list li.board-late small b, .board-list li.board-late > b { color: var(--ceo-bad); }
+
+/* Payroll "Before you run payroll": one box per check (red / amber / green). */
+.board-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.board-meter {
+	display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 12px;
+	border: 1px solid var(--ceo-line); color: var(--ceo-ink); text-decoration: none;
+	--meter: var(--ceo-good); --meter-bg: var(--ceo-good-bg);
+}
+.board-meter.bad { --meter: var(--ceo-bad); --meter-bg: var(--ceo-bad-bg); }
+.board-meter.warn { --meter: var(--ceo-warn-ink, #b06d00); --meter-bg: rgba(210, 140, 30, .12); }
+.board-meter:hover { background: var(--ceo-wash); color: var(--ceo-ink); text-decoration: none; }
+.board-meter-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ceo-ink-2); }
+.board-meter-value { font-size: 30px; font-weight: 650; line-height: 1.1; color: var(--meter); font-variant-numeric: tabular-nums; }
+.board-meter-sub { font-size: 12.5px; color: var(--ceo-ink-2); }
+.board-meter-bar { height: 6px; border-radius: 3px; background: var(--meter-bg); overflow: hidden; margin: 4px 0 2px; }
+.board-meter-bar i { display: block; height: 100%; border-radius: 3px; background: var(--meter); }
+.board-meter-why { font-size: 12.5px; color: var(--ceo-ink-3); }
+
+/* Payroll month close: one mark per step. */
 .board-step { font-weight: 650; white-space: nowrap; }
 .board-step.done { color: var(--ceo-good); }
 .board-step.draft { color: var(--ceo-warn-ink, #b06d00); }

@@ -25,7 +25,7 @@ chosen BS month, so a company on a Nepal BS Period override still lands in the
 month it pays.
 
 Deliberately read-only: it deposits nothing and posts nothing. Deadlines come
-from the same table the HR dashboard uses (hr/hr_dashboard.STATUTORY_DEPOSITS);
+from the same table the Payroll dashboard uses (payroll/payroll_dashboard.STATUTORY_DEPOSITS);
 both are pending the accountant's confirmation.
 """
 
@@ -36,7 +36,7 @@ from frappe.utils import flt
 from hrms.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
 from rdp_common_app.utils.bs_boundaries import bs_to_ad, get_bs_month_name
 
-from avinashgroup_app.hr.hr_dashboard import STATUTORY_DEPOSITS
+from avinashgroup_app.payroll.payroll_dashboard import STATUTORY_DEPOSITS
 from avinashgroup_app.hr.bs_calendar import month_period
 from avinashgroup_app.payroll.allowance import current_assignment
 from avinashgroup_app.payroll.income_tax import TAX_COMPONENT

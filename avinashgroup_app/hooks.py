@@ -95,7 +95,7 @@ app_include_js = [
     "/assets/avinashgroup_app/js/hr_workspace.js?v=1",
     # Selling / Buying / Accounting / Stock / Payroll dashboards at the top of those stock workspaces;
     # loads trade_dashboard.js/.css (+ payroll / accounting / stock js) only when one is opened.
-    "/assets/avinashgroup_app/js/trade_workspace.js?v=11",
+    "/assets/avinashgroup_app/js/trade_workspace.js?v=18",
 ]
 
 # report_print_portrait.css is no longer loaded globally — it would change every

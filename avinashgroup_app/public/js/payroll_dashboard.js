@@ -13,6 +13,11 @@
 //   emps  [co, employee]                    picked years
 //   depts [co, department, gross, people]   picked years, department -1 = none
 //   comps [co, section, component, amount]  picked years, section 0 earnings / 1 deductions
+//   now   one dict per company: close, deposits, dashain, runs, gaps (for pay_month)
+//
+// "This month" (month close, deposits due, what to fix before payroll) came
+// from the HR dashboard on 2026-12-06; it describes today, so the fiscal-year
+// pick does not move it, the company pick does.
 
 window.avinash_payroll_dashboard = (function () {
 	"use strict";
@@ -20,6 +25,46 @@ window.avinash_payroll_dashboard = (function () {
 	const D_DATE = 0, D_CO = 1, D_GROSS = 2, D_DED = 3, D_NET = 4, D_TAX = 5, D_SLIPS = 6, D_PAYOUT = 7;
 	const TOP_DEPARTMENTS = 8;   // biggest departments by name, the rest as one row
 	const GRAINS = ["year", "quarter", "month"];
+	const STEP_MARK = { done: "✓", draft: "◐", todo: "○", none: "–" };
+	const STEP_WORD = { done: "Done", draft: "Draft", todo: "To do", none: "Not needed" };
+	const NOT_SET = encodeURIComponent(JSON.stringify(["is", "not set"]));
+
+	// "This month" for the picked companies: rows put together, counts added up.
+	function now(c) {
+		const out = { close: [], deposits: new Map(), dashain: null, runs: 0, gaps: new Map(), active: 0, earlier: new Map() };
+		(c.d.now || []).forEach((x, i) => {
+			if (!c.co(i)) return;
+			out.close.push(...x.close.map((r) => ({ ...r, co: i })));
+			x.deposits.forEach((d) => { const k = `${d.label}|${d.for_month}`, p = out.deposits.get(k) || { ...d, amount: 0 }; p.amount += d.amount; out.deposits.set(k, p); });
+			(x.earlier || []).forEach((r) => {
+				const what = unfinished(r.steps);
+				if (!what) return;
+				const m = out.earlier.get(r.month) || new Map();
+				m.set(what, [...(m.get(what) || []), c.d.companies[i].abbr]);
+				out.earlier.set(r.month, m);
+			});
+			if (x.dashain && (!out.dashain || x.dashain.days_left < out.dashain.days_left)) out.dashain = x.dashain;
+			out.runs += x.runs;
+			out.active += x.gaps.active;
+			x.gaps.items.forEach((g) => { const p = out.gaps.get(g.field) || { ...g, count: 0 }; p.count += g.count; out.gaps.set(g.field, p); });
+		});
+		return out;
+	}
+	// What is left of an earlier month's payroll, in words; null when it is closed.
+	function unfinished(st) {
+		if (st.payroll_entry === "todo" && st.slips === "todo") return __("not run");
+		if (st.payroll_entry === "draft" || st.slips === "draft" || st.slips === "todo") return __("slips not submitted");
+		if (st.journal !== "done") return __("journal not posted");
+		if (st.bank !== "done") return __("not paid");
+		return null;
+	}
+	const daysLeft = (n) => (n < 0 ? __("{0} days late", [-n]) : n === 0 ? __("today") : __("in {0} days", [n]));
+	// The list a payroll gap is fixed in, narrowed to the one picked company.
+	function gapHref(c, field) {
+		const one = c.sel.co.size === 1 ? `&company=${encodeURIComponent(c.d.companies[[...c.sel.co][0]].name)}` : "";
+		if (field === "salary_structure_assignment") return `/app/salary-structure-assignment${one ? "?" + one.slice(1) : ""}`;
+		return `/app/employee?status=Active&${field}=${NOT_SET}${one}`;
+	}
 
 	function mount(el) {
 		const ok = (c) => (r) => c.co(r[D_CO]);
@@ -84,6 +129,55 @@ window.avinash_payroll_dashboard = (function () {
 				];
 			},
 			zones: [
+				{
+					// Titled by the payroll month itself ("Mangsir 2083"), the running BS month.
+					key: "month", zone: "sales", title: (c) => c.d.pay_month || __("This month"),
+					hidden: (c) => { const n = now(c); return !n.close.length && !n.deposits.size && !n.dashain && !n.runs && !n.gaps.size && !n.earlier.size; },
+					cards: [
+						{ name: "close", type: "html", span: "span-8", title: "Month close",
+							render: (c, kit) => {
+								const n = now(c);
+								const links = `<p class="board-note board-links"><a href="/app/payroll-entry/new">+ ${__("Run payroll")}</a><a href="/app/payroll-entry">${__("Payroll entries")} →</a></p>`;
+								if (!n.close.length) return `<div class="ceo-empty">${__("No company with payroll in this selection.")}</div>${links}`;
+								const steps = n.close[0].steps.map((x) => x.label);
+								// "Kartik 2083: NGI not paid · NGG, NGN, NGK not run"
+								const earlier = [...n.earlier].map(([month, m]) => `<li><span><strong>${c.esc(month)}</strong><small>${[...m].map(([what, cos]) => `${c.esc(cos.join(", "))} ${c.esc(what)}`).join(" · ")}</small></span></li>`).join("");
+								const warn = earlier ? `<div class="board-warn"><p>⚠ ${__("Earlier months not finished")}</p><ul class="board-list">${earlier}</ul></div>` : "";
+								return warn + kit.table([__("Company"), ...steps], n.close.map((r) => [
+									`<strong>${c.esc(r.abbr)}</strong>`,
+									...r.steps.map((x) => `<span class="board-step ${x.state}" title="${c.esc(`${x.label}: ${__(STEP_WORD[x.state])}`)}">${STEP_MARK[x.state]} <small>${c.esc(x.note || __(STEP_WORD[x.state]))}</small></span>`),
+								])) + links;
+							} },
+						{ name: "due", type: "html", span: "span-4", title: "Due soon",
+							render: (c) => {
+								const n = now(c);
+								const rows = [...n.deposits.values()].sort((a, b) => a.days_left - b.days_left).map((d) =>
+									`<li class="${d.days_left < 0 ? "board-late" : ""}"><span>${c.esc(d.label)}<small>${c.esc(d.for_month)} ${__("salary")} · ${__("deposit by")} ${c.esc(d.due_bs)}, <b>${c.esc(daysLeft(d.days_left))}</b></small></span><b>${c.esc(c.rs(d.amount))}</b></li>`);
+								if (n.dashain) rows.push(`<li><span>${__("Dashain allowance")}<small>${__("Pay before")} ${c.esc(n.dashain.deadline_bs)}</small></span><b>${c.esc(daysLeft(n.dashain.days_left))}</b></li>`);
+								return rows.length ? `<ul class="board-list board-wrap">${rows.join("")}</ul>`
+									: `<div class="ceo-empty">${__("Nothing due yet. TDS and SSF deposits show here once a month's slips are submitted.")}</div>`;
+							} },
+						{ name: "fix", type: "html", span: "span-12", title: "Before you run payroll",
+							render: (c) => {
+								const n = now(c), gap = (field) => n.gaps.get(field) || { count: 0 };
+								const of = (k) => __("of {0} employees", [c.num(n.active)]);
+								// One box per check: big number, a bar of how much is missing, why it matters.
+								const meter = (href, label, count, sub, share, why, tone) => `<a class="board-meter ${count ? tone : "good"}" href="${href}">
+									<span class="board-meter-label">${c.esc(label)}</span>
+									<span class="board-meter-value">${count ? c.num(count) : "✓"}</span>
+									<span class="board-meter-sub">${count ? c.esc(sub) : __("All set")}</span>
+									${share == null ? "" : `<span class="board-meter-bar"><i style="width:${count ? Math.max(3, Math.min(100, share * 100)) : 0}%"></i></span>`}
+									<span class="board-meter-why">${c.esc(why)}</span>
+								</a>`;
+								const ssa = gap("salary_structure_assignment"), pcc = gap("payroll_cost_center");
+								return `<div class="board-meters">
+									${meter(gapHref(c, "salary_structure_assignment"), __("No Salary Structure"), ssa.count, of(), n.active ? ssa.count / n.active : 0, __("Left out of payroll: they will not be paid"), "bad")}
+									${meter("/app/payroll-entry?docstatus=0", __("Payroll runs waiting"), n.runs, __("in draft"), null, __("Submit them, or delete the ones not needed"), "warn")}
+									${meter(gapHref(c, "payroll_cost_center"), __("No Payroll Cost Center"), pcc.count, of(), n.active ? pcc.count / n.active : 0, __("Salary journal cannot split by cost centre"), "warn")}
+								</div>`;
+							} },
+					],
+				},
 				{
 					key: "pay", zone: "money", title: "Payroll",
 					cards: [

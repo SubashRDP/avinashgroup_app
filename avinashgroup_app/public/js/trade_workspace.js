@@ -17,7 +17,7 @@
 // build`. Bump BOARD_ASSET_VERSION whenever a board's file changes.
 
 (function () {
-	const BOARD_ASSET_VERSION = 7;
+	const BOARD_ASSET_VERSION = 14;
 	const BASE = "/assets/avinashgroup_app";
 	const CSS = ["css/ceo_dashboard.css", "css/board_kit.css"];
 	const KIT = "js/board_kit.js";
@@ -101,6 +101,9 @@
 		const board = page && BOARDS[page.name];
 		const allowed = board && board.roles.some((r) => frappe.user.has_role(r));
 		workspace.trade_dashboards = workspace.trade_dashboards || {};
+		// Payroll: our board replaces the workspace's own setup checklist and
+		// "Outgoing Salary" chart (hidden by css/board_kit.css), on this page only.
+		workspace.body.toggleClass("board-ws-payroll", !!allowed && board.mode === "payroll");
 
 		// Hide every board that is not for this page.
 		workspace.body.children(".trade-workspace-dashboard").each(function () {

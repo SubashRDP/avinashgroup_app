@@ -20,7 +20,7 @@ Reports     Salary / Tax & SSF / Attendance & leave, opened in a new tab with co
 ```
 
 - A slip belongs to the BS month its period starts in (`start_date`), same rule
-  as the HR dashboard's Payroll card. No Daily gear: payroll runs once a month.
+  as the HR dashboard used to. No Daily gear: payroll runs once a month.
 - Totals are **submitted** slips, Dashain / leave-encashment payout slips
   (`custom_payout_type`) included; the hero foot and "Payout slips" say how much.
 - "SSF + income tax" adds the deduction components in the HR dashboard's
@@ -46,3 +46,30 @@ companies, 2,854 submitted slips, FY 82/83 + 83/84 to Kartik): gross,
 deductions, net, SSF + tax, slips, employees, earnings / deductions and payout
 net matched direct SQL for FY 82/83 (all companies and NGN) and 83/84 + both
 years together; ~0.2s cold.
+
+## This month (moved from the HR dashboard, 2026-12-06)
+
+A "This month" section at the top, for the payroll month (current BS month,
+or the latest of the last few with attendance or slips). It follows the
+Company pick, not the Fiscal year pick, because it describes today.
+
+- **Month close**: per paying company, Attendance → Overtime → Payroll entry →
+  Slips → Journal → Paid, with "+ Run payroll" and "Payroll entries" links.
+- **Due soon**: TDS and SSF deposits on this month's submitted slips, with the
+  deposit day (`STATUTORY_DEPOSITS`), and the Dashain allowance deadline.
+- **Earlier months not finished** (red box above the table, only when needed):
+  the last `EARLIER_MONTHS` (3) months, per company "not run", "slips not
+  submitted", "journal not posted" or "not paid". Due soon also lists those
+  months' deposits; a late one stays `LATE_DAYS_SHOWN` (30) days, then drops,
+  because nothing in the books says the deposit was made.
+- **Before you run payroll**: draft payroll entries, and active employees
+  without a Payroll Cost Center or a Salary Structure Assignment (each opens
+  the filtered list), shown as three boxes (red / amber, green ✓ at 0). Only
+  companies that run payroll count (a submitted Salary Structure Assignment),
+  as in the month close.
+
+The links card starts with **Payroll work** (Run Payroll, Payroll Entries,
+Salary Slips, Payroll Adjustments, Additional Salary, Employee Advances,
+Salary Revisions, Structure Assignments) and ends with **Setup**. The HR page
+no longer shows any of this.
+
