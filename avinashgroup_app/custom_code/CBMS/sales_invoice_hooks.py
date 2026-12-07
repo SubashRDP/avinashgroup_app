@@ -243,19 +243,27 @@ def create_cbms_bill_return(sales_invoice):
 SUBMIT_SEND_TIMEOUT = 5
 
 
-def _first_send_after_commit(method_path, kwargs):
-	"""One direct send attempt, run right after the submit transaction commits.
-	Success ends here (Synced, isrealtime=true). Anything else — failure, held
-	return, exception — hands off to the background queue; the send functions
-	themselves never raise, so the extra guard only protects the enqueue."""
-	try:
-		if frappe.get_attr(method_path)(**kwargs, timeout=SUBMIT_SEND_TIMEOUT):
-			return
-	except Exception:
-		frappe.log_error(
-			title="CBMS: realtime send on submit failed",
-			message=frappe.get_traceback(),
-		)
+def _first_send_after_commit(method_path, kwargs, send_now=False):
+	"""Hand the new bill to IRD after the submit transaction commits.
+
+	send_now is CBMS Settings "Send to IRD on Submit (Realtime)", one switch for
+	every company.
+	Off (the default): the bill goes straight to the background queue and the
+	user's submit never waits on IRD. A direct send holds the submit for as long
+	as IRD takes to answer, which on live stalled the desk. On: one direct
+	attempt (Synced with isrealtime=true on success); anything else falls through
+	to the queue. The send functions never raise, so the guards only protect the
+	logging and the enqueue. If the queue itself is down, the 5-minute retry
+	cron picks the record up."""
+	if send_now:
+		try:
+			if frappe.get_attr(method_path)(**kwargs, timeout=SUBMIT_SEND_TIMEOUT):
+				return
+		except Exception:
+			frappe.log_error(
+				title="CBMS: realtime send on submit failed",
+				message=frappe.get_traceback(),
+			)
 	try:
 		frappe.enqueue(
 			method_path,
@@ -269,6 +277,15 @@ def _first_send_after_commit(method_path, kwargs):
 			title="CBMS: fallback enqueue after submit failed",
 			message=frappe.get_traceback(),
 		)
+
+
+def _send_on_submit():
+	"""CBMS Settings switch. Off when unreadable (e.g. code pulled but migrate not
+	yet run): the bill still goes to the queue, so nothing is lost."""
+	try:
+		return bool(frappe.db.get_single_value("CBMS Settings", "send_on_submit"))
+	except Exception:
+		return False
 
 
 def on_submit(doc, method=None):
@@ -306,8 +323,9 @@ def on_submit(doc, method=None):
 			details="Created on invoice submit; realtime send follows after commit",
 			triggered_from="Submit",
 		)
-		# The first send is a direct, short-timeout attempt made via
-		# frappe.db.after_commit — never inside this transaction. An HTTP call
+		# Whatever happens to the bill happens via frappe.db.after_commit, never
+		# inside this transaction: straight to the queue when CBMS Settings
+		# "Send to IRD on Submit" is off, a direct short-timeout send when on. An HTTP call
 		# before commit could report an invoice to IRD (irreversible) while the
 		# submit can still fail and roll back; after commit, invoice and CBMS
 		# doc are durable, and a rollback discards the callback entirely, so an
@@ -317,8 +335,9 @@ def on_submit(doc, method=None):
 		# background queue as a Retry (a late send must not claim realtime) and
 		# the 5-minute cron keeps at it — sync_status always shows which path
 		# completed.
+		send_now = _send_on_submit()
 		frappe.db.after_commit.add(
-			lambda: _first_send_after_commit(enqueue_method, enqueue_kwargs)
+			lambda: _first_send_after_commit(enqueue_method, enqueue_kwargs, send_now)
 		)
 	except Exception:
 		frappe.log_error(
