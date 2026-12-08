@@ -40,6 +40,7 @@ from frappe.utils import fmt_money
 from frappe.website.utils import get_portal_sidebar_items
 
 from avinashgroup_app.custom_code.Override.overrides import SalesOrder
+from avinashgroup_app.portal_cutoff import cutoff_for_session
 from avinashgroup_app.templates.pages.place_order import get_credit_snapshot
 from avinashgroup_app.utils.voucher_numbers import resolve as resolve_voucher_numbers
 
@@ -175,6 +176,9 @@ def _recent_activity(customer_names, labels, exposure):
 	# customer has ever had: 1.11s on NGI-CUS-00592, which holds 10,121 of them.
 	# Limited per branch the optimizer walks the posting_date index backwards
 	# and stops at six. Same six rows, 0.00s.
+	# Portal users see bills and orders from the FY 83/84 start onward (opening
+	# bills whatever their date). No cut-off date means no limit.
+	cutoff = cutoff_for_session() or "1900-01-01"
 	rows = frappe.db.sql(
 		"""
 		SELECT * FROM (
@@ -182,6 +186,7 @@ def _recent_activity(customer_names, labels, exposure):
 			       grand_total, outstanding_amount, status, NULL AS billing_status, currency
 			FROM `tabSales Invoice`
 			WHERE docstatus = 1 AND customer IN %(customers)s
+			  AND (posting_date >= %(cutoff)s OR is_opening = 'Yes')
 			ORDER BY posting_date DESC, name DESC
 			LIMIT %(limit)s
 		) AS bills
@@ -191,13 +196,14 @@ def _recent_activity(customer_names, labels, exposure):
 			       grand_total, NULL AS outstanding_amount, status, billing_status, currency
 			FROM `tabSales Order`
 			WHERE docstatus = 1 AND customer IN %(customers)s
+			  AND transaction_date >= %(cutoff)s
 			ORDER BY transaction_date DESC, name DESC
 			LIMIT %(limit)s
 		) AS orders
 		ORDER BY date DESC, name DESC
 		LIMIT %(limit)s
 		""",
-		{"customers": customer_names, "limit": RECENT_LIMIT},
+		{"customers": customer_names, "limit": RECENT_LIMIT, "cutoff": cutoff},
 		as_dict=True,
 	)
 	if not rows:

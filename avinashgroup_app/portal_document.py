@@ -22,6 +22,7 @@ from frappe.utils import flt, fmt_money, formatdate
 
 from erpnext.templates.pages.order import get_context as stock_get_context
 
+from avinashgroup_app.portal_cutoff import doc_is_visible
 from avinashgroup_app.portal_invoices import invoice_miti
 from avinashgroup_app.portal_orders import TONES, _miti
 from avinashgroup_app.utils.voucher_numbers import resolve as resolve_voucher_numbers
@@ -42,6 +43,11 @@ def get_context(context):
 	page = PAGES.get(doc.doctype)
 	if not page:
 		return
+
+	# Same cut-off as the /orders and /invoices lists: an older document can't
+	# be opened by its link either.
+	if not doc_is_visible(doc):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	context.no_cache = 1
 	context.no_breadcrumbs = True

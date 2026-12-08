@@ -22,6 +22,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
+from avinashgroup_app.portal_cutoff import clamp_period, cutoff_for_session
+
 # The Status column and filter report the Sales Order's *billing* status, not
 # its workflow status — this is a billing-oriented report, so "Partly Billed"
 # says more to the customer than "To Deliver and Bill".
@@ -204,9 +206,14 @@ def _fiscal_year_of(date):
 
 
 def _fiscal_year_list():
+	filters = {"disabled": 0}
+	# Portal users only get the fiscal years from the portal cut-off onward.
+	start = cutoff_for_session()
+	if start:
+		filters["year_end_date"] = [">=", start]
 	rows = frappe.get_all(
 		"Fiscal Year",
-		filters={"disabled": 0},
+		filters=filters,
 		fields=["name"],
 		order_by="year_start_date desc",
 		ignore_permissions=True,
@@ -303,6 +310,9 @@ def search_sales_orders(companies=None, customers=None, period_type=None, fiscal
 		return []
 
 	from_date, to_date, _fy = _resolve_period(period_type, fiscal_year, from_date, to_date)
+	from_date, to_date, before_cutoff = clamp_period(from_date, to_date)
+	if before_cutoff:
+		return []
 
 	values = {
 		"companies": tuple(companies),
@@ -492,8 +502,9 @@ def _prepare(companies, customers, sales_orders, statuses, period_type, fiscal_y
 	"""Validate + scope the request, then build the result. Shared by both endpoints."""
 	companies, customers, is_portal = _resolve_request(companies, customers)
 	from_date, to_date, fy_label = _resolve_period(period_type, fiscal_year, from_date, to_date)
+	from_date, to_date, before_cutoff = clamp_period(from_date, to_date)
 
-	if is_portal and not customers:
+	if (is_portal and not customers) or before_cutoff:
 		return _empty(companies, customers, from_date, to_date, fy_label)
 
 	return _build(

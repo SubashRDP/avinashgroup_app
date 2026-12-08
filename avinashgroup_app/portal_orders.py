@@ -30,6 +30,7 @@ from erpnext.controllers.website_list_for_contact import (
 	get_transaction_list,
 )
 
+from avinashgroup_app.portal_cutoff import cutoff_for_session
 from avinashgroup_app.utils.voucher_numbers import resolve as resolve_voucher_numbers, target_fields
 
 no_cache = 1
@@ -113,6 +114,11 @@ def _load_rows(query, status, start):
 		if not names:
 			return [], False
 		filters["name"] = ["in", names]
+
+	# Portal users see orders from the FY 83/84 start onward.
+	start = cutoff_for_session()
+	if start:
+		filters["transaction_date"] = [">=", start]
 
 	docs = get_transaction_list(
 		"Sales Order", filters=filters, limit_start=start, limit_page_length=PAGE_LENGTH + 1

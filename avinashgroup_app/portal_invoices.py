@@ -27,6 +27,7 @@ from erpnext.controllers.website_list_for_contact import (
 	get_transaction_list,
 )
 
+from avinashgroup_app.portal_cutoff import cutoff_for_session
 from avinashgroup_app.portal_orders import TONES, _item_summary
 from avinashgroup_app.utils.voucher_numbers import resolve as resolve_voucher_numbers, target_fields
 
@@ -112,9 +113,14 @@ def _load_rows(query, status, start):
 
 	customers = _portal_customers()
 	if customers:
+		# Portal users see invoices from the FY 83/84 start onward, plus any
+		# opening invoice whatever its date.
+		start = cutoff_for_session()
+		or_filters = [["posting_date", ">=", start], ["is_opening", "=", "Yes"]] if start else None
 		ranked = frappe.get_all(
 			DOCTYPE,
 			filters={**filters, "customer": ["in", customers], "docstatus": 1},
+			or_filters=or_filters,
 			pluck="name",
 			order_by="posting_date desc, name desc",
 			limit_start=start,

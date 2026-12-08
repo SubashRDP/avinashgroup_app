@@ -4,6 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, nowdate, formatdate
 
+from avinashgroup_app.portal_cutoff import clamp_period
+
 from avinashgroup_app.avinash_group_app.report.party_ledger.party_ledger import (
 	execute as party_ledger_execute,
 	download_pdf as party_ledger_download_pdf,
@@ -289,7 +291,10 @@ def get_statement(company=None, customers=None, from_date=None, to_date=None):
 		frappe.throw(_("Company, From Date and To Date are required."))
 
 	customers, is_portal = _resolve_request(company, customers)
-	if is_portal and not customers:
+	# Portal users see the statement from the FY 83/84 start; the Opening Balance
+	# line still carries everything before it.
+	from_date, to_date, before_cutoff = clamp_period(from_date, to_date)
+	if (is_portal and not customers) or before_cutoff:
 		return _empty_result(company, from_date, to_date)
 
 	filters = frappe._dict({
@@ -359,7 +364,8 @@ def download_pdf(company=None, customers=None, from_date=None, to_date=None):
 		frappe.throw(_("Company, From Date and To Date are required."))
 
 	customers, is_portal = _resolve_request(company, customers)
-	if is_portal and not customers:
+	from_date, to_date, before_cutoff = clamp_period(from_date, to_date)
+	if (is_portal and not customers) or before_cutoff:
 		frappe.throw(_("No statement to download for the selected filters."))
 
 	filters = frappe._dict({

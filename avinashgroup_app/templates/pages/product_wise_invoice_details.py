@@ -4,6 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, nowdate, formatdate, cint
 
+from avinashgroup_app.portal_cutoff import clamp_period
+
 # Reuse the report's row builder + number formatters (no query duplication).
 from avinashgroup_app.avinash_group_app.report.sales_analysis_product_wise_invoice_details.sales_analysis_product_wise_invoice_details import (
 	build_rows,
@@ -155,7 +157,8 @@ def get_data(company=None, customers=None, from_date=None, to_date=None, include
 	companies, customers, is_portal = _resolve_request(company, customers)
 	if not companies:
 		frappe.throw(_("Select at least one company."))
-	if is_portal and not customers:
+	from_date, to_date, before_cutoff = clamp_period(from_date, to_date)
+	if (is_portal and not customers) or before_cutoff:
 		return _empty(companies, from_date, to_date)
 
 	inc = cint(include_return)
