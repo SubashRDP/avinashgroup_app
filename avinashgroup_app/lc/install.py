@@ -11,7 +11,7 @@ Settings (`ensure_company_accounts`).
 import frappe
 from frappe import _
 
-from avinashgroup_app.lc.accounting import LC_ACCOUNTS
+from avinashgroup_app.lc.accounting import LC_ACCOUNTS 
 
 # Used for custom_p_type on LC Journal Entries when LC Settings has none: LC
 # entries all move money through a bank, like PDC's.

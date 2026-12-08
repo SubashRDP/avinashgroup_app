@@ -354,11 +354,15 @@ class CustomerStatement {
 		$('<hr class="pl-divider">').appendTo($hdr);
 
 		// No Party column — each customer is named in a header row (Code | Name (VAT/PAN No.)).
-		const $table = $('<table>').appendTo($pl);
+		// On a phone the table keeps its columns and swipes inside this box; the page never scrolls sideways.
+		const $box = $('<div class="pl-scrollbox">').appendTo($pl);
+		const $scroll = $('<div class="pl-scroll" tabindex="0" aria-label="Statement entries">').appendTo($box);
+		const $table = $('<table>').appendTo($scroll);
 		$table.append(
 			'<thead><tr>' +
-			'<th class="l">Date</th><th class="l">Miti (BS)</th>' +
-			'<th class="l">Voucher No</th><th class="l">Description</th>' +
+			'<th class="l cs-c-date">Date</th><th class="l cs-c-miti">Miti (BS)</th>' +
+			'<th class="l cs-c-voucher"><span class="cs-d">Voucher No</span><span class="cs-m">Particulars</span></th>' +
+			'<th class="l cs-c-desc">Description</th>' +
 			'<th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th>' +
 			'</tr></thead>'
 		);
@@ -368,8 +372,12 @@ class CustomerStatement {
 			// Customer header (grouped): Customer Code in Date, Name (VAT/PAN No.) in Miti.
 			if (row.is_customer_header) {
 				const $h = $('<tr class="pl-row-cust-header">');
-				$('<td class="nowrap">').text(row.cust_code).appendTo($h);
-				$('<td colspan="6">').text(row.cust_label).appendTo($h);
+				$('<td class="nowrap cs-h-code">').text(row.cust_code).appendTo($h);
+				$('<td colspan="6" class="cs-h-label">').append(
+					$('<span class="cs-h-pin">')
+						.append($('<span class="cs-m cs-h-code-m">').text(row.cust_code))
+						.append(document.createTextNode(row.cust_label))
+				).appendTo($h);
 				$tb.append($h);
 				return;
 			}
@@ -384,7 +392,11 @@ class CustomerStatement {
 			const $tr = $('<tr>').addClass(cls);
 			$('<td class="nowrap cs-c-date">').text(row.date).appendTo($tr);
 			$('<td class="nowrap cs-c-miti">').text(row.miti).appendTo($tr);
-			$('<td class="cs-c-voucher">').text(row.voucher_no).appendTo($tr);
+			// Phone: voucher, description and date stack in this one pinned cell (the other three columns hide).
+			const $v = $('<td class="cs-c-voucher">').append($('<span class="cs-v-no">').text(row.voucher_no));
+			if (row.description) $('<span class="cs-m cs-m-desc">').text(row.description).appendTo($v);
+			if (row.date || row.miti) $('<span class="cs-m cs-m-date">').text([row.date, row.miti].filter(Boolean).join(" · ")).appendTo($v);
+			$v.appendTo($tr);
 			$('<td class="cs-c-desc">').text(row.description).appendTo($tr);
 			$('<td class="r cs-c-dr" data-label="Debit">').text(row.debit).appendTo($tr);
 			$('<td class="r cs-c-cr" data-label="Credit">').text(row.credit).appendTo($tr);
@@ -394,6 +406,16 @@ class CustomerStatement {
 		});
 
 		$wrap.append($pl);
+
+		// Edge shadows tell the user there is more to swipe, and which way.
+		const edges = function () {
+			const el = $scroll[0];
+			$box.toggleClass("is-scrolled", el.scrollLeft > 2);
+			$box.toggleClass("has-more", el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+		};
+		$scroll.on("scroll", edges);
+		$(window).off("resize.cs-edges").on("resize.cs-edges", edges);
+		edges();
 	}
 
 	// Four headline figures, shown exactly as the server formatted them on the
@@ -543,8 +565,8 @@ body { background: var(--cs-paper); }
 .pl thead th.r { text-align: right; }
 .pl thead th.l { text-align: left; }
 .pl td { padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--cs-line-soft); }
-.pl .cs-c-date, .pl .cs-c-miti { font-family: var(--cs-mono); font-size: 12.5px; color: var(--cs-muted); }
-.pl .cs-c-voucher { font-family: var(--cs-mono); font-size: 12.5px; font-weight: 500; color: var(--cs-navy-700); overflow-wrap: anywhere; }
+.pl td.cs-c-date, .pl td.cs-c-miti { font-family: var(--cs-mono); font-size: 12.5px; color: var(--cs-muted); }
+.pl td.cs-c-voucher { font-family: var(--cs-mono); font-size: 12.5px; font-weight: 500; color: var(--cs-navy-700); overflow-wrap: anywhere; }
 .pl .cs-c-dr, .pl .cs-c-cr, .pl .cs-c-bal { font-family: var(--cs-mono); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pl .cs-c-bal b { font-weight: 600; }
 .pl .cs-c-bal small { font-size: 10.5px; font-weight: 500; color: var(--cs-muted); }
@@ -561,6 +583,8 @@ body { background: var(--cs-paper); }
 .pl-row-opening.pl-sub td, .pl-row-period.pl-sub td, .pl-row-closing.pl-sub td { font-weight: 600; background: var(--cs-surface); border-top: 0; border-bottom: 1px solid var(--cs-line-soft); }
 .pl .r { text-align: right; }
 .pl .l { text-align: left; }
+.pl .cs-m { display: none; }
+.pl-scroll:focus-visible { outline: 2px solid var(--cs-navy-500); outline-offset: 2px; }
 .pl .nowrap { white-space: nowrap; }
 
 /* Print bar above the report */
@@ -585,31 +609,33 @@ body { background: var(--cs-paper); }
 	.pl-meta-bar { display: block; margin-top: 4px; }
 	.pl-meta-bar span { display: block; }
 
-	.pl table, .pl tbody { display: block; }
-	.pl thead { display: none; }
-	.pl tbody tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px 8px; padding: 10px 14px; border-top: 1px solid var(--cs-line-soft); }
-	.pl tbody td, .pl tbody .pl-sub td { display: block; min-width: 0; padding: 0; background: none; border: 0; }
-	.pl-row-opening, .pl-row-period { background: var(--cs-field); }
-	.pl tbody tr.pl-row-closing { background: #E3E8F4; border-top: 2px solid var(--cs-navy-900); border-radius: 0 0 13px 13px; }
-	.pl tbody tr.pl-sub { background: var(--cs-surface); border-top: 1px solid var(--cs-line-soft); border-radius: 0; }
-	.pl tbody tr.pl-row-cust-header { display: block; background: var(--cs-line-soft); border-top: 2px solid var(--cs-navy-500); }
-	.pl tbody .pl-row-cust-header td { display: inline; font-size: 14px; }
-	.pl tbody .pl-row-cust-header td:first-child { margin-right: 8px; font-family: var(--cs-mono); font-size: 12.5px; }
-	.pl .cs-c-voucher { grid-column: 1 / -1; order: 1; font-size: 13px; }
-	.pl .cs-c-date { grid-column: span 2; order: 2; font-size: 11.5px; }
-	.pl .cs-c-miti { grid-column: span 2; order: 3; font-size: 11.5px; }
-	.pl .cs-c-desc { grid-column: span 2; order: 4; font-size: 13px; font-weight: 500; text-align: right; }
-	.pl .cs-c-dr { grid-column: span 3; order: 5; }
-	.pl .cs-c-cr { grid-column: span 3; order: 6; }
-	.pl .cs-c-bal { grid-column: 1 / -1; order: 7; text-align: right; margin-top: 2px; padding-top: 4px; border-top: 1px dashed var(--cs-line); }
-	.pl td[data-label]::before { content: attr(data-label); display: block; font-family: var(--cs-cond); font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--cs-muted); }
-	.pl .cs-c-cr { text-align: right; }
-	.pl .cs-c-dr { text-align: left; }
-	.pl td.cs-c-bal[data-label]::before { display: inline; float: left; line-height: 1.7; }
-	.pl td[data-label]:empty::after { content: "–"; color: var(--cs-muted); }
-	/* Totals rows: their label leads, the empty date/voucher slots go. */
-	.pl tr:is(.pl-row-opening, .pl-row-period, .pl-row-closing) :is(.cs-c-date, .cs-c-miti, .cs-c-voucher) { display: none; }
-	.pl tr:is(.pl-row-opening, .pl-row-period, .pl-row-closing) .cs-c-desc { grid-column: 1 / -1; font-size: 14px; font-weight: 700; text-align: left; }
+
+	/* The same table as on a computer, read like a spreadsheet: every column, one line per row,
+	   swiped inside its box. Header pinned on top, Date pinned left, closing total pinned at the bottom. */
+	.pl-scrollbox { position: relative; }
+	.pl-scroll { overflow: auto; max-height: calc(100dvh - 64px); overscroll-behavior-x: contain; border-radius: 0 0 13px 13px; }
+	.pl table { width: max-content; min-width: 100%; }
+	.pl thead th { top: 0; padding: 8px 10px; font-size: 11.5px; white-space: nowrap; }
+	.pl thead th:first-child, .pl thead th:last-child { border-radius: 0; }
+	.pl td { padding: 7px 10px; font-size: 12.5px; white-space: nowrap; }
+	.pl td.cs-c-desc { min-width: 180px; max-width: 240px; white-space: normal; line-height: 1.3; }
+	.pl :is(.cs-c-dr, .cs-c-cr, .cs-c-bal) { font-size: 12.5px; }
+	.pl :is(th, td):first-child { position: sticky; left: 0; z-index: 1; }
+	.pl thead th:first-child { z-index: 3; }
+	/* A pinned cell needs an opaque fill, matching its row, or figures show through it. */
+	.pl :is(.pl-row-main, .pl-sub) td:first-child { background: var(--cs-surface); }
+	.pl-row-main:hover td { background: var(--cs-surface); }
+	.pl-row-main:active td { background: var(--cs-field); }
+	.pl-row-closing:not(.pl-sub):last-child td { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -1px 0 var(--cs-navy-900); }
+	.pl-row-closing:not(.pl-sub):last-child td:first-child { z-index: 2; }
+	.pl-row-closing:last-child td:first-child, .pl-row-closing:last-child td:last-child { border-radius: 0; }
+	/* Customer header: code stays pinned, the name stays in view while the figures swipe. */
+	.pl .cs-h-pin { position: sticky; left: 110px; display: inline-block; white-space: nowrap; }
+	/* Edge shadows: left once swiped, right while there is more. */
+	.pl-scrollbox.is-scrolled :is(th, td):first-child { box-shadow: 6px 0 8px -6px rgba(20, 31, 74, .35); }
+	.pl-scrollbox::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 22px; pointer-events: none; opacity: 0;
+		background: linear-gradient(to left, rgba(20, 31, 74, .16), transparent); border-radius: 0 0 13px 0; transition: opacity .15s; }
+	.pl-scrollbox.has-more::after { opacity: 1; }
 }
 @media (max-width: 420px) {
 	.cs-summary { gap: 8px; }

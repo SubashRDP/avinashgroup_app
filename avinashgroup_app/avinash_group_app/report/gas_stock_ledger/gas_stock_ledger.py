@@ -3,56 +3,40 @@
 
 """Gas Stock Ledger -- a voucher-wise stock ledger shaped for the LPG business.
 
-Why ERPNext's own Stock Ledger is not enough for Nepal Gas (measured on avinas1,
-2026-11-19):
+Why ERPNext's own Stock Ledger is not enough for Nepal Gas:
 
-* **One item, many units.** Each gas company keeps a single "LP Gas" item in Kg,
-  buys it in 1 MT tanker loads and sells it as 14.2 / 7.1 / 5 / 19 / 47.5 / 50 /
-  425 / 450 kg cylinders, 1 MT bulk and loose Kg. People read stock in MT and
-  sales in cylinders; the stock ledger only speaks Kg. This report shows the
-  quantity in MT, Kg or any UOM on the item (a balance of "14.2 KG" reads as
-  that many domestic cylinders' worth), and how many cylinders of each size moved.
-  The default, "Transaction UOM", shows each movement in the UOM its voucher
-  line was booked in (120 x 14.2 KG, 18 x 1 MT, 40 Kg) with the UOM beside it;
-  totals and the balance, which add different sizes together, stay in MT.
-* **Where the gas came from.** Each tanker's Purchase Invoice names its
-  refinery (custom_refinery). Detail shows it per load, the Refinery filter
-  narrows to one, and the Refinery Summary view totals loads, quantity and cost
-  per refinery.
-* **Grouped like GL Posting Detail.** Group By decides what each block of the
-  Detail view (and the printed Posting Detail) is headed by: the Item (every
-  warehouse as one stock -- the default, because the warehouses are only an
-  accounting split), each Warehouse, each Party, each Refinery, or each
-  Movement type. Item and Warehouse blocks carry a running balance; the others
-  total their own in/out and close on the stock's opening and closing.
-* **Nepali dates.** Periods are picked as BS mitis (From/To Miti, synced to the
-  AD dates in the desk); Miti leads every row, days and months are labelled in BS.
+* **One item, many units.** Each gas company keeps one "LP Gas" item in Kg, buys
+  it in MT tanker loads and sells it as 14.2 / 7.1 / 5 / 19 / 47.5 / 50 / 425 /
+  450 kg cylinders, bulk MT and loose Kg. Every row states the voucher's own
+  quantity and UOM in columns of their own, and In / Out / Balance in one unit,
+  so a column always adds up -- on screen and in Excel. (In / Out used to be in
+  each row's UOM: NGI Kartik's Out rows summed to 179,290 under a 2,549 MT total.)
 * **Two warehouses that never meet.** Purchases land in "Gas Purchase / Stock",
-  sales leave "Gas Purchase / Stock (Sales)", and nothing ever transfers between
-  them. Per warehouse, one only grows and the other is deeply negative. The
-  company's gas is one pool, so the default view pools every warehouse of the
-  company; "By Warehouse" stays available.
-* **Every sale is booked at zero cost.** All 289,744 Sales Invoice SLEs carry
-  valuation_rate 0 and stock_value_difference 0, so ERPNext shows no stock value
-  and no cost of gas sold. This report values the pool itself at moving average:
-  any SLE that carries a value (a purchase) is taken as booked; any SLE that
-  carries none (a sale, a sales return) moves at the running average rate.
-  Negative stock is carried at the current rate.
+  sales leave "Gas Purchase / Stock (Sales)", nothing transfers between them. The
+  gas is one pool, so it is pooled, and the stock position above the report shows
+  each warehouse and the total side by side.
+* **Every sale is booked at zero cost.** gas_stock_pool values the pool itself at
+  moving average. Value is off by default and "provisional" while stock is
+  below zero.
+* **Where the gas came from, and Nepali dates.** Refinery, PDO, challan and tanker
+  per load; periods are picked in BS.
+* **Is the data right?** gas_stock_checks lists what a person should look at, as
+  its own view and as one line above the Ledger.
 
-The running balance always covers every movement in the pool. The Voucher Type,
-Customer, Supplier and Branch filters only choose which rows are *shown*, the
-way ERPNext's Stock Ledger does, so the Balance column stays the true stock.
+Views: Ledger (every voucher), Summary (by month, day, warehouse, party, refinery
+or cylinder size), Stock Book (IRD layout), Data Check. Group By offers only what
+the chosen view can group by (GROUPS_BY_VIEW).
 
-What this does NOT do: it never writes valuation back to the SLEs or the GL. The
-zero-COGS posting is an accounting fix (repost with a proper valuation), owned by
-the books, not by a report. It also takes booked Kg as the truth: a line booked
-with the wrong conversion factor (GEPL "7.1 KG" = 7.0 kg) is flagged, not
-corrected.
+With a Movement, Customer, Supplier, Branch or Refinery filter only some movements
+are listed, so there is no stock to state: Opening and Closing are dropped and the
+balance becomes a running total of the listed rows (_restate_to_shown). Values stay
+at the whole pool's moving average.
 
-Landmine: SLE's only useful index is (item_code, warehouse, posting_datetime).
-Filter on posting_date, or leave the warehouse out, and the opening scan goes
-from ~1s to ~12s on NGI. Every query here names the warehouses and filters on
-posting_datetime for that reason.
+MT is shown to 4 decimals: every cylinder size is whole at 100 g, so rows add up to
+their totals. At 3 decimals a 14.2 kg sale read 0.014 and its rate came out 1.4% high.
+
+What this does NOT do: write valuation back to the SLEs or the GL, or correct a
+booked weight or cost. docs/gas-stock-ledger.md is the handoff.
 """
 
 import re
@@ -61,28 +45,34 @@ from functools import lru_cache
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, getdate
+from frappe.utils import cint, flt, getdate
 
+from avinashgroup_app.avinash_group_app.report.gas_stock_ledger import gas_stock_checks as checks
+from avinashgroup_app.avinash_group_app.report.gas_stock_ledger import gas_stock_pool as stock_pool
+from avinashgroup_app.avinash_group_app.report.gas_stock_ledger.gas_stock_pool import (
+	EPS,
+	VALUE_EPS,
+	sle_conditions,
+)
 from avinashgroup_app.custom_code.CBMS.utils import bs_date_str
 from avinashgroup_app.utils.voucher_numbers import link as voucher_link
 from avinashgroup_app.utils.voucher_numbers import target_fields
 
-VIEW_DETAIL = "Detail"
-VIEW_DAILY = "Daily Summary"
-VIEW_MONTHLY = "Monthly Summary (BS)"
+VIEW_LEDGER = "Ledger"
+VIEW_SUMMARY = "Summary"
 VIEW_STOCK_BOOK = "Stock Book (मौज्दात खाता)"
-VIEW_REFINERY = "Refinery Summary"
+VIEW_CHECK = "Data Check"
+VIEWS = (VIEW_LEDGER, VIEW_SUMMARY, VIEW_STOCK_BOOK, VIEW_CHECK)
 
 # Display units every Kg item offers, -> kg in one unit. The item's own UOMs
 # ("14.2 KG", "425 KG", ...) are added per item by _units().
 UNIT_FACTORS = {"MT": 1000.0, "Kg": 1.0}
-UNIT_PRECISION = {"MT": 3, "Kg": 2}
+# 4 for MT: 100 g, the smallest step any cylinder size (14.2, 7.1, 47.5) needs
+UNIT_PRECISION = {"MT": 4, "Kg": 2}
+# headline figures (cards, stock position) are read, not added up
+HEADLINE_PRECISION = {"MT": 3, "Kg": 0}
 # any other unit (a cylinder size, a non-weight UOM)
 OTHER_PRECISION = 2
-
-# Show Quantity In's first (default) choice: each movement in its voucher
-# line's own UOM. Not a unit of its own -- totals and balances use BALANCE_UNIT.
-UNIT_TXN = "Transaction UOM"
 
 # The "1 MT" UOM is the MT unit under another name; offering both is noise.
 UNIT_ALIASES = {"1 MT": "MT"}
@@ -96,7 +86,23 @@ GROUP_WAREHOUSE = "Warehouse"
 GROUP_PARTY = "Party"
 GROUP_REFINERY = "Refinery"
 GROUP_MOVEMENT = "Movement"
-GROUPS = (GROUP_ITEM, GROUP_WAREHOUSE, GROUP_PARTY, GROUP_REFINERY, GROUP_MOVEMENT)
+GROUP_MONTH = "Month"
+GROUP_DAY = "Day"
+GROUP_SIZE = "Cylinder Size"
+# what each view can group by; the first is its default (the JS mirrors this)
+GROUPS_BY_VIEW = {
+	VIEW_LEDGER: (GROUP_ITEM, GROUP_WAREHOUSE, GROUP_PARTY, GROUP_REFINERY, GROUP_MOVEMENT),
+	VIEW_SUMMARY: (GROUP_MONTH, GROUP_DAY, GROUP_WAREHOUSE, GROUP_PARTY, GROUP_REFINERY, GROUP_SIZE),
+	VIEW_STOCK_BOOK: (GROUP_ITEM, GROUP_WAREHOUSE),
+	VIEW_CHECK: (GROUP_ITEM,),
+}
+# views of saved reports and links from before the four views -> (view, group by)
+OLD_VIEWS = {
+	"Detail": (VIEW_LEDGER, None),
+	"Daily Summary": (VIEW_SUMMARY, GROUP_DAY),
+	"Monthly Summary (BS)": (VIEW_SUMMARY, GROUP_MONTH),
+	"Refinery Summary": (VIEW_SUMMARY, GROUP_REFINERY),
+}
 # Item and Warehouse blocks are stock pools with a balance of their own; a party,
 # a refinery or a movement type has no stock, only what moved through it.
 RUNNING_GROUPS = (GROUP_ITEM, GROUP_WAREHOUSE)
@@ -113,8 +119,6 @@ BULK_MIN_KG = 1000.0
 
 # Cylinder UOMs are named after their weight: "14.2 KG", "1 MT".
 NOMINAL_RE = re.compile(r"([\d.]+)\s*(KG|MT)\b", re.IGNORECASE)
-
-EPS = 1e-6
 
 # How each voucher type's header names the things a gas clerk looks for. Fields
 # missing on a site are skipped (checked against meta), never assumed.
@@ -173,29 +177,43 @@ CATEGORIES = OrderedDict(
 		("other", ("Transfer / Adjustment", "समायोजन")),
 	]
 )
-INWARD = {"purchase", "sale_return"}
+# How a category reads in a column that is added (+) or taken away (−) across a
+# summary row: opening + purchase − return − sale + return ± adjustment = closing.
+CATEGORY_SIGN = {"purchase": 1, "purchase_return": -1, "sale": -1, "sale_return": 1, "other": 1}
+CATEGORY_MARK = {"purchase": "+", "purchase_return": "−", "sale": "−", "sale_return": "+", "other": "±"}
 
 
 def execute(filters=None):
-	filters = frappe._dict(filters or {})
-	ctx = _context(filters)
-
-	sections = _build_sections(ctx)
-	_enrich(ctx, sections)
-
-	view = ctx.view
-	if view == VIEW_DAILY:
-		columns, data = _summary_view(ctx, sections, by="day")
-	elif view == VIEW_MONTHLY:
-		columns, data = _summary_view(ctx, sections, by="month")
-	elif view == VIEW_STOCK_BOOK:
-		columns, data = _stock_book_view(ctx, sections)
-	elif view == VIEW_REFINERY:
-		columns, data = _refinery_view(ctx, sections)
-	else:
-		columns, data = _detail_view(ctx, sections)
-
+	ctx, sections = prepare(filters)
+	columns, data = table(ctx, sections)
 	return columns, data, _message(ctx, sections), _chart(ctx, sections), _cards(ctx, sections)
+
+
+def prepare(filters):
+	"""(ctx, sections) with every movement valued, described and filtered."""
+	ctx = _context(frappe._dict(filters or {}))
+	sections = stock_pool.build_sections(ctx, ctx.by_warehouse)
+	_enrich(ctx, sections)
+	return ctx, sections
+
+
+def table(ctx, sections):
+	"""(columns, data) of the chosen view; the screen and the table print share it."""
+	if ctx.view == VIEW_STOCK_BOOK:
+		return _stock_book_view(ctx, sections)
+	if ctx.view == VIEW_CHECK:
+		return _check_view(ctx)
+	if ctx.view == VIEW_SUMMARY:
+		if ctx.group_by == GROUP_WAREHOUSE:
+			return _warehouse_view(ctx, sections)
+		if ctx.group_by == GROUP_PARTY:
+			return _party_view(ctx, sections)
+		if ctx.group_by == GROUP_REFINERY:
+			return _refinery_view(ctx, sections)
+		if ctx.group_by == GROUP_SIZE:
+			return _size_view(ctx, sections)
+		return _summary_view(ctx, sections, by="day" if ctx.group_by == GROUP_DAY else "month")
+	return _detail_view(ctx, sections)
 
 
 # ---------------------------------------------------------------- context
@@ -234,22 +252,23 @@ def _context(filters):
 	company_warehouses = frappe.get_all(
 		"Warehouse", filters={"company": company, "is_group": 0}, pluck="name"
 	)
-	warehouses = [w for w in warehouses if w in company_warehouses] or company_warehouses
+	# a wrong warehouse must not quietly become "all warehouses"
+	unknown = [w for w in warehouses if w not in company_warehouses]
+	if unknown:
+		frappe.throw(_("{0} is not a warehouse of {1}").format(", ".join(unknown), company))
+	warehouses = warehouses or company_warehouses
 	if not warehouses:
 		frappe.throw(_("{0} has no warehouses").format(company))
 
 	weight_item = _is_weight(item.stock_uom)
 	units = OrderedDict(_units(item.name, item.stock_uom))
-	# no unit at all (the API, an old link) means the default, Transaction UOM
-	txn_uom = filters.get("unit") in (None, "", UNIT_TXN)
 	unit = UNIT_ALIASES.get(filters.get("unit"), filters.get("unit"))
 	if unit not in units:
 		unit = "MT" if weight_item else item.stock_uom
 
-	group_by = filters.get("group_by")
-	if group_by not in GROUPS:
-		# saved reports from before Group By carried the Warehouses switch
-		group_by = GROUP_WAREHOUSE if filters.get("warehouse_mode") == "By Warehouse" else GROUP_ITEM
+	view, group_by = _view_and_group(filters)
+
+	category_filter = _category_key(filters.get("voucher_category"))
 
 	return frappe._dict(
 		filters=filters,
@@ -259,22 +278,38 @@ def _context(filters):
 		item=item,
 		warehouses=warehouses,
 		group_by=group_by,
-		by_warehouse=group_by == GROUP_WAREHOUSE,
-		view=filters.get("view") or VIEW_DETAIL,
+		# only the Ledger and the Stock Book run a balance per warehouse
+		by_warehouse=group_by == GROUP_WAREHOUSE and view in (VIEW_LEDGER, VIEW_STOCK_BOOK),
+		view=view,
 		unit=unit,
-		txn_uom=txn_uom,
 		weight_item=weight_item,
 		factor=units[unit],
 		precision=UNIT_PRECISION.get(unit, OTHER_PRECISION),
-		show_value=cint(filters.get("show_value", 1)),
+		headline=HEADLINE_PRECISION.get(unit, OTHER_PRECISION),
+		show_value=cint(filters.get("show_value", 0)),
 		show_cylinders=cint(filters.get("show_cylinders", 1)),
 		show_narration=cint(filters.get("show_narration", 1)),
-		category_filter=_category_key(filters.get("voucher_category")),
+		category_filter=category_filter,
+		# only some movements are listed, so no balance here is the stock
+		row_filtered=bool(
+			category_filter
+			or any(filters.get(f) for f in ("customer", "supplier", "branch", "refinery"))
+		),
 		customer=filters.get("customer"),
 		supplier=filters.get("supplier"),
 		branch=filters.get("branch"),
 		refinery=filters.get("refinery"),
 	)
+
+
+def _view_and_group(filters):
+	view, group_by = OLD_VIEWS.get(filters.get("view"), (filters.get("view"), None))
+	if view not in VIEWS:
+		view = VIEW_LEDGER
+	group_by = group_by or filters.get("group_by")
+	if group_by not in GROUPS_BY_VIEW[view]:
+		group_by = GROUPS_BY_VIEW[view][0]
+	return view, group_by
 
 
 def _is_weight(uom):
@@ -334,220 +369,27 @@ def _category_key(label):
 	return None
 
 
-# ------------------------------------------------------------- valuation
-
-
-class _Pool:
-	"""Running quantity, value and moving-average rate of one stock pool.
-
-	Quantities are kg (stock UOM). A movement brings its own value only when
-	ERPNext booked one (stock_value_difference != 0 -- purchases). Everything
-	else moves at the current rate, which is what fixes the zero-cost sales.
-	"""
-
-	__slots__ = ("qty", "value", "rate", "by_warehouse")
-
-	def __init__(self):
-		self.qty = self.value = self.rate = 0.0
-		self.by_warehouse = {}
-
-	def normalise(self, sle):
-		"""(qty, booked_qty, booked_value) one SLE moves, in kg.
-
-		A Stock Reconciliation SLE without batches carries actual_qty 0 and *sets*
-		the warehouse to qty_after_transaction (erpnext stock_reconciliation.py,
-		the `"actual_qty": 0` row), so its movement is the difference from what
-		that warehouse held. A count-up arrives at the reconciliation's own rate;
-		a count-down leaves at the running average like any issue.
-		"""
-		held = self.by_warehouse.get(sle.warehouse, 0.0)
-		qty, value = flt(sle.actual_qty), flt(sle.stock_value_difference)
-		if sle.voucher_type == "Stock Reconciliation" and abs(qty) < EPS:
-			qty = flt(sle.qty_after_transaction) - held
-			value = qty * flt(sle.valuation_rate) if qty > 0 else 0.0
-		self.by_warehouse[sle.warehouse] = held + qty
-		if abs(value) > EPS:
-			return qty, qty, value
-		return qty, 0.0, 0.0
-
-	def apply(self, qty, booked_qty, booked_value):
-		"""Move `qty` kg, of which `booked_qty` arrives with `booked_value`.
-
-		Returns the value of the movement (negative for an issue).
-		"""
-		moved = 0.0
-		if abs(booked_qty) > EPS or abs(booked_value) > EPS:
-			if booked_qty > EPS:
-				# a receipt re-averages; into empty or negative stock it sets the rate
-				if self.qty > EPS:
-					self.rate = (self.value + booked_value) / (self.qty + booked_qty)
-				else:
-					self.rate = booked_value / booked_qty
-			self.qty += booked_qty
-			self.value += booked_value
-			moved += booked_value
-
-		rest = qty - booked_qty
-		if abs(rest) > EPS:
-			value = rest * self.rate
-			self.qty += rest
-			self.value += value
-			moved += value
-
-		if self.qty <= EPS:
-			# negative or empty stock is carried at the current rate
-			self.value = self.qty * self.rate
-		return moved
-
-
-# ------------------------------------------------------------- movements
-
-
-def _sle_conditions(ctx):
-	return {
-		"item_code": ctx.item.name,
-		"warehouses": tuple(ctx.warehouses),
-		"start": "{} 00:00:00".format(ctx.from_date),
-		"end": "{} 00:00:00".format(add_days(ctx.to_date, 1)),
-	}
-
-
-def _build_sections(ctx):
-	"""Opening pool per section, then the period's movements in posting order.
-
-	A section is the whole company pool, or one warehouse in By Warehouse mode.
-	A movement is one voucher (per warehouse in By Warehouse mode): an invoice
-	with a 14.2 KG and a 7.1 KG line is one row, and a transfer between two
-	pooled warehouses nets to nothing and is dropped.
-	"""
-	params = _sle_conditions(ctx)
-	section_of = (lambda wh: wh) if ctx.by_warehouse else (lambda wh: "")
-
-	pools = {}
-	# Opening: replay every earlier SLE, not just a SUM -- the moving average
-	# depends on the order in which receipts and issues happened.
-	# Sorted here, not in SQL: with several warehouses the index cannot hand
-	# rows back in posting order, and the filesort took 7.5s of a 0.6s query
-	# on NGI (97,710 rows before 82/83).
-	earlier = frappe.db.sql(
-		"""
-		SELECT posting_datetime, creation, warehouse, voucher_type, actual_qty,
-			stock_value_difference, qty_after_transaction, valuation_rate
-		FROM `tabStock Ledger Entry`
-		WHERE item_code = %(item_code)s AND warehouse IN %(warehouses)s
-			AND posting_datetime < %(start)s AND is_cancelled = 0
-		""",
-		params,
-		as_dict=True,
-	)
-	earlier.sort(key=lambda sle: (sle.posting_datetime, sle.creation))
-	for sle in earlier:
-		pool = pools.setdefault(section_of(sle.warehouse), _Pool())
-		pool.apply(*pool.normalise(sle))
-
-	sections = OrderedDict()
-	keys = [section_of(w) for w in ctx.warehouses] if ctx.by_warehouse else [""]
-	for key in keys:
-		pool = pools.get(key) or _Pool()
-		sections[key] = frappe._dict(
-			key=key,
-			opening=frappe._dict(qty=pool.qty, value=pool.value, rate=pool.rate),
-			pool=pool,
-			movements=OrderedDict(),
-			had_cost_before=pool.rate > EPS,
-		)
-
-	for sle in frappe.db.sql(
-		"""
-		SELECT posting_date, posting_datetime, warehouse, voucher_type, voucher_no,
-			voucher_detail_no, actual_qty, stock_value_difference,
-			qty_after_transaction, valuation_rate
-		FROM `tabStock Ledger Entry`
-		WHERE item_code = %(item_code)s AND warehouse IN %(warehouses)s
-			AND posting_datetime >= %(start)s AND posting_datetime < %(end)s
-			AND is_cancelled = 0
-		ORDER BY posting_datetime, creation
-		""",
-		params,
-		as_dict=True,
-	):
-		section = sections[section_of(sle.warehouse)]
-		key = (sle.voucher_type, sle.voucher_no)
-		move = section.movements.get(key)
-		if not move:
-			move = section.movements[key] = frappe._dict(
-				posting_date=sle.posting_date,
-				voucher_type=sle.voucher_type,
-				voucher_no=sle.voucher_no,
-				warehouse=sle.warehouse,
-				qty=0.0,
-				booked_qty=0.0,
-				booked_value=0.0,
-				stored_zero=0,
-				detail_nos=[],
-			)
-		qty, booked_qty, booked_value = section.pool.normalise(sle)
-		move.qty += qty
-		move.booked_qty += booked_qty
-		move.booked_value += booked_value
-		if qty < 0 and not booked_qty:
-			move.stored_zero += 1
-		if sle.voucher_detail_no and sle.voucher_detail_no not in move.detail_nos:
-			move.detail_nos.append(sle.voucher_detail_no)
-
-	# Value each movement in order and drop the ones that net to nothing.
-	for section in sections.values():
-		kept = []
-		for move in section.movements.values():
-			if abs(move.qty) < EPS and abs(move.booked_value) < 0.005:
-				continue
-			move.value = section.pool.apply(move.qty, move.booked_qty, move.booked_value)
-			move.balance_qty = section.pool.qty
-			move.balance_value = section.pool.value
-			move.rate = section.pool.rate
-			move.category = _categorise(move.voucher_type, move.qty)
-			kept.append(move)
-		section.movements = kept
-		section.closing = frappe._dict(
-			qty=section.pool.qty, value=section.pool.value, rate=section.pool.rate
-		)
-	if ctx.by_warehouse:
-		# a warehouse that never held this item is noise, not a zero balance
-		for key in [k for k, s in sections.items() if not s.movements and abs(s.opening.qty) < EPS]:
-			del sections[key]
-	return sections
-
-
-def _categorise(voucher_type, qty):
-	if voucher_type in ("Purchase Invoice", "Purchase Receipt"):
-		return "purchase" if qty > 0 else "purchase_return"
-	if voucher_type in ("Sales Invoice", "Delivery Note"):
-		return "sale" if qty < 0 else "sale_return"
-	return "other"
-
-
 # ------------------------------------------------------------ enrichment
 
 
 def _enrich(ctx, sections):
-	"""Attach party, numbers, tanker details and cylinder counts; mark visibility."""
+	"""Attach party, numbers, tanker details and sizes; apply the row filters."""
 	moves = [m for s in sections.values() for m in s.movements]
-	# Summaries need party/branch only to apply those filters; skipping the
-	# header join saves ~4s on a year of NGI invoices.
+	listing = ctx.view in (VIEW_LEDGER, VIEW_STOCK_BOOK, VIEW_CHECK)
+	# Summaries by date need no header; skipping the join saves ~4s on a year of NGI.
 	needs_headers = (
-		ctx.view in (VIEW_DETAIL, VIEW_STOCK_BOOK, VIEW_REFINERY)
+		listing
+		or ctx.group_by in (GROUP_PARTY, GROUP_REFINERY)
 		or ctx.customer
 		or ctx.supplier
 		or ctx.branch
 		or ctx.refinery
 	)
 	headers = _headers(ctx, moves) if needs_headers else {}
-	narrations = _narrations(moves) if ctx.show_narration and ctx.view in (VIEW_DETAIL, VIEW_STOCK_BOOK) else {}
-	# Transaction UOM only changes the Detail rows (and the print, which is Detail);
-	# the summaries add sizes together in MT and need no voucher lines for it.
-	lines = _item_lines(ctx, moves) if ctx.show_cylinders or ctx.view == VIEW_DETAIL else {}
+	narrations = _narrations(moves) if ctx.show_narration and ctx.view in (VIEW_LEDGER, VIEW_STOCK_BOOK) else {}
+	needs_lines = listing or ctx.show_cylinders or ctx.group_by == GROUP_SIZE
+	lines = _item_lines(ctx, moves) if needs_lines else {}
 	ctx.sizes = {}
-	ctx.factor_mismatch = {}
 
 	for move in moves:
 		head = headers.get((move.voucher_type, move.voucher_no), {})
@@ -556,6 +398,7 @@ def _enrich(ctx, sections):
 		move.branch = head.get("branch")
 		move.vehicle = head.get("vehicle") or ""
 		move.refinery = head.get("refinery") or ""
+		move.pdo = head.get("pdo") or ""
 		move.number = head.get("number") or move.voucher_no
 		move.reference = " · ".join(
 			"{}: {}".format(label, head[field])
@@ -567,13 +410,56 @@ def _enrich(ctx, sections):
 			if head.get(field)
 		)
 		move.narration = narrations.get((move.voucher_type, move.voucher_no), "")
+		move.warehouse = _warehouse_label(ctx, move)
 		move.cylinders = {}
+		move.size_kg = {}
 		move.remarks = []
+		move.weight_issues = []
+		move.visible = _visible(ctx, move)
+		if not move.visible:
+			continue
 		move_lines = [line for line in (lines.get(name) for name in move.detail_nos) if line]
 		for line in move_lines:
 			_count_cylinders(ctx, move, line)
-		move.txn = _txn_qty(ctx, move, move_lines) if ctx.txn_uom and ctx.view == VIEW_DETAIL else None
-		move.visible = _visible(ctx, move)
+		move.txn = _txn_qty(move, move_lines)
+
+	ctx.checks = []
+	if ctx.view in (VIEW_LEDGER, VIEW_CHECK):
+		shown = [m for m in moves if m.visible]
+		# drafts cost a query per voucher type, so only the Data Check view asks
+		ctx.checks = checks.run(ctx, sections, shown, drafts=ctx.view == VIEW_CHECK)
+	if ctx.row_filtered:
+		_restate_to_shown(ctx, sections)
+
+
+def _warehouse_label(ctx, move):
+	"""The warehouse without its company suffix; a count when there are several."""
+	names = list(move.wh_qty)
+	if len(names) != 1:
+		return _("{0} warehouses").format(len(names))
+	return names[0].rsplit(" - ", 1)[0]
+
+
+def _restate_to_shown(ctx, sections):
+	"""Make every balance a running total of the listed movements, from zero.
+
+	Replaces each section's movements by the visible ones, so nothing after this
+	can count a hidden one. Must run after the pool has valued every movement.
+	"""
+	for section in sections.values():
+		qty = value = 0.0
+		section.movements = [m for m in section.movements if m.visible]
+		for move in section.movements:
+			qty += move.qty
+			value += move.value
+			move.repriced = 0.0
+			move.balance_qty, move.balance_value = qty, value
+		section.repriced = 0.0
+		section.opening = frappe._dict(qty=0.0, value=0.0, rate=0.0)
+		section.closing = frappe._dict(qty=qty, value=value, rate=0.0)
+	if ctx.by_warehouse:
+		for key in [k for k, s in sections.items() if not s.movements]:
+			del sections[key]
 
 
 def _narrations(moves):
@@ -607,7 +493,7 @@ def _joined(ctx, voucher_type, table, on, fields):
 	A join from the SLE index range beats `name IN (...)` lists of tens of
 	thousands of names, which measured 12s for NGI's year of invoice lines.
 	"""
-	params = _sle_conditions(ctx)
+	params = sle_conditions(ctx)
 	params["voucher_type"] = voucher_type
 	return frappe.db.sql(
 		"""
@@ -662,21 +548,29 @@ def _item_lines(ctx, moves):
 
 @lru_cache(maxsize=256)
 def _size(uom, stock_uom):
-	"""(key, label, nominal kg, sort order) of the size a UOM stands for."""
+	"""(key, label, nominal kg, sort order) of the size a UOM stands for.
+
+	Untranslated: the cache outlives the request, so a translated label would
+	reach users of another language.
+	"""
 	if not uom or uom == stock_uom:
-		return ("loose", _("Loose ({0})").format(stock_uom), None, 99999)
+		return ("loose", "Loose ({0})".format(stock_uom), None, 99999)
 	match = NOMINAL_RE.search(uom)
 	if not match:
 		return (frappe.scrub(uom), uom, None, 99998)
 	kg = flt(match.group(1)) * (1000 if match.group(2).upper() == "MT" else 1)
 	if kg >= BULK_MIN_KG:
-		return ("bulk", _("Bulk (MT)"), kg, 99997)
+		return ("bulk", "Bulk (MT)", kg, 99997)
 	return ("kg_" + match.group(1).replace(".", "_"), uom, kg, kg)
+
+
+def _line_kg(line):
+	return abs(flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor))
 
 
 def _count_cylinders(ctx, move, line):
 	key, label, nominal, order = _size(line.uom, ctx.item.stock_uom)
-	stock_kg = abs(flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor))
+	stock_kg = _line_kg(line)
 	if key == "bulk":
 		count = stock_kg / 1000.0
 	elif key == "loose":
@@ -684,65 +578,66 @@ def _count_cylinders(ctx, move, line):
 	else:
 		count = abs(flt(line.qty))
 	move.cylinders[key] = move.cylinders.get(key, 0.0) + count
+	move.size_kg[key] = move.size_kg.get(key, 0.0) + stock_kg
 	ctx.sizes[key] = (label, order)
 
-	if nominal and abs(nominal - flt(line.conversion_factor)) > 0.0005:
+	if ctx.weight_item and nominal and abs(nominal - flt(line.conversion_factor)) > 0.0005:
 		# booked kg is what the stock moved by; flag it, never correct it
-		tag = (line.uom, flt(line.conversion_factor))
-		ctx.factor_mismatch[tag] = ctx.factor_mismatch.get(tag, 0) + 1
+		move.weight_issues.append(
+			frappe._dict(uom=line.uom, qty=abs(flt(line.qty)), booked=stock_kg, named=abs(flt(line.qty)) * nominal)
+		)
 		note = _("{0} booked as {1} kg each").format(line.uom, flt(line.conversion_factor))
 		if note not in move.remarks:
 			move.remarks.append(note)
 
 
-def _txn_qty(ctx, move, lines):
-	"""(qty, uom) of a movement in the UOM its voucher booked it in, or None.
+def _txn_qty(move, lines):
+	"""(qty, uom) exactly as the voucher's lines state them, or None.
 
-	None -- and the row falls back to the balance unit -- when the voucher has
-	no item lines (a Stock Reconciliation), mixes UOMs (13 of ~294k invoices on
-	avinas1, e.g. 14.2 KG and 5 KG on one bill), or its lines do not account
-	for the whole movement (part of a transfer inside the pool).
+	None when the voucher has no item lines (a Stock Reconciliation) or mixes
+	UOMs; a mixed voucher spells its sizes out in the sub-line instead.
 	"""
-	if not lines:
-		return None
-	uoms = {UNIT_ALIASES.get(line.uom, line.uom) or ctx.item.stock_uom for line in lines}
+	uoms = {line.uom for line in lines}
 	if len(uoms) != 1:
 		return None
-	booked_kg = sum(abs(flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor)) for line in lines)
-	if abs(booked_kg - abs(move.qty)) > max(0.001, abs(move.qty) * 1e-6):
-		return None
-	uom = uoms.pop()
-	if uom == "MT":
-		# "1 MT" lines carry qty in MT already; state it at MT's precision
-		return (flt(booked_kg / 1000.0, UNIT_PRECISION["MT"]), "MT")
-	return (flt(sum(abs(flt(line.qty)) for line in lines), 3), uom)
+	return (flt(sum(abs(flt(line.qty)) for line in lines), 3), uoms.pop())
 
 
-def _txn_precision(ctx, uom):
-	"""Decimals a Transaction UOM figure is shown at: none for a cylinder count."""
-	if uom in UNIT_PRECISION:
-		return UNIT_PRECISION[uom]
-	if uom == ctx.item.stock_uom:
-		return OTHER_PRECISION
-	return 0
+def _whole(qty):
+	"""Decimals a voucher quantity needs: none for a cylinder count."""
+	return 0 if abs(qty - round(qty)) < 0.0005 else 3
 
 
-def _txn_text(ctx, move):
-	"""'120 × 14.2 KG' / '18.000 MT' -- a movement's Transaction UOM figure as text."""
-	qty, uom = move.txn
-	shown = frappe.format(qty, {"fieldtype": "Float", "precision": _txn_precision(ctx, uom)})
-	if uom in UNIT_PRECISION or uom == ctx.item.stock_uom:
-		return "{0} {1}".format(shown, uom)
-	return "{0} × {1}".format(shown, uom)
+def voucher_qty_text(ctx, move):
+	"""'120 × 14.2 KG', or every size of a mixed voucher, for the prints."""
+	if move.txn:
+		qty, uom = move.txn
+		shown = frappe.format(qty, {"fieldtype": "Float", "precision": _whole(qty)})
+		return "{0} × {1}".format(shown, uom)
+	return sizes_text(ctx, move)
+
+
+def sizes_text(ctx, move):
+	"""'14.2 KG × 20, 5 KG × 4' -- what a movement was made up of."""
+	parts = []
+	for key, count in sorted(move.cylinders.items(), key=lambda kv: ctx.sizes.get(kv[0], ("", 0))[1]):
+		precision = 3 if key in ("bulk", "loose") else 0
+		if flt(count, precision):
+			shown = frappe.format(flt(count, precision), {"fieldtype": "Float", "precision": precision})
+			parts.append("{0} × {1}".format(_(ctx.sizes.get(key, (key, 0))[0]), shown))
+	return ", ".join(parts)
 
 
 def _visible(ctx, move):
 	if ctx.category_filter and move.category != ctx.category_filter:
 		return False
-	if ctx.customer and move.party_id != ctx.customer:
-		return False
-	if ctx.supplier and move.party_id != ctx.supplier:
-		return False
+	if ctx.customer or ctx.supplier:
+		# both chosen means either: no voucher has a customer and a supplier
+		mine = (ctx.customer and move.voucher_type in stock_pool.SALE_VOUCHERS and move.party_id == ctx.customer) or (
+			ctx.supplier and move.voucher_type in stock_pool.PURCHASE_VOUCHERS and move.party_id == ctx.supplier
+		)
+		if not mine:
+			return False
 	if ctx.branch and move.branch != ctx.branch:
 		return False
 	if ctx.refinery and move.refinery != ctx.refinery:
@@ -768,7 +663,7 @@ def _size_columns(ctx):
 	for key, (label, _order) in sorted(ctx.sizes.items(), key=lambda kv: kv[1][1]):
 		precision = 3 if key in ("bulk", "loose") else 0
 		cols.append(
-			{"fieldname": "cyl_" + key, "label": label, "fieldtype": "Float",
+			{"fieldname": "cyl_" + key, "label": _(label), "fieldtype": "Float",
 			 "precision": precision, "width": 90}
 		)
 	return cols
@@ -797,6 +692,7 @@ def _blocks(ctx, sections):
 					running=True,
 					opening=section.opening,
 					closing=section.closing,
+					repriced=section.repriced,
 					moves=[m for m in section.movements if m.visible],
 				)
 			)
@@ -849,157 +745,174 @@ def _pool_totals(sections):
 
 
 def _detail_view(ctx, sections):
-	"""The ledger as General Ledger Posting Detail lays its screen out.
+	"""Every voucher, in blocks, laid out as General Ledger Posting Detail.
 
-	Same columns in the same order (Posting Date, Posting Miti, Voucher Type,
-	Voucher No., Party Name/Description) with In / Out / Balance where that
-	report has Debit / Credit / Balance; a bold heading per block, Opening
-	Balance / Period Total / Closing Balance bands, a date stated only where it
-	changes, and under each movement a grey sub-line (sizes, refinery, tanker,
-	vehicle) and the voucher's own narration, both spilling across the row
-	(the JS does that, as GL Posting Detail's does).
+	Each row stands on its own (date, voucher, party, warehouse, voucher quantity
+	and UOM, In / Out / Balance in one unit), so it survives a sort or an export.
+	A bold heading per block, Opening / Period Total / Closing bands, and under a
+	movement a grey sub-line and the voucher's own narration, which spill across
+	the row (the JS does that).
 	"""
 	columns = _detail_columns(ctx)
 	data = []
 	blocks = _blocks(ctx, sections)
-	whole_stock = ctx.group_by not in RUNNING_GROUPS or len(blocks) > 1
+	whole_stock = not ctx.row_filtered and (ctx.group_by not in RUNNING_GROUPS or len(blocks) > 1)
 	opening, closing = _pool_totals(sections)
+	repriced = sum(s.repriced for s in sections.values())
 
 	if whole_stock:
-		# the stock's own opening heads the ledger, as GL Posting Detail's
-		# grand Opening Balance does
 		data.append(_band(ctx, _("Opening Balance"), balance=opening))
 		data.append({"_spacer": 1})
 
 	for block in blocks:
 		heading = "{0}   {1}".format(block.code, block.desc).strip() if block.code else block.desc
 		data.append({"_section": 1, "party_name": heading})
-		if block.running:
+		if block.running and not ctx.row_filtered:
 			data.append(_band(ctx, _("Opening Balance"), balance=block.opening))
-		in_kg = out_kg = in_value = out_value = 0.0
-		last_date = None
+		total = _Totals()
 		for move in block.moves:
-			same_day = move.posting_date == last_date
-			last_date = move.posting_date
-			data.append(_move_row(ctx, move, block.running, same_day))
+			total.add(move)
+			data.append(_move_row(ctx, move, block.running))
 			subline = _subline(ctx, move)
 			if subline:
 				data.append({"voucher_type": subline, "_subline": 1})
 			if ctx.show_narration and move.narration:
 				data.append({"voucher_type": "Narr: {0}".format(move.narration[:400]), "narration": move.narration, "_narration": 1})
-			if move.qty > 0:
-				in_kg += move.qty
-				in_value += move.value
-			else:
-				out_kg -= move.qty
-				out_value -= move.value
-		data.append(_band(ctx, _("Period Total"), in_kg=in_kg, out_kg=out_kg, value=in_value - out_value))
-		if block.running:
+		data.append(_band(ctx, _("Period Total"), total=total))
+		if block.running and not ctx.row_filtered:
+			data += _reprice_band(ctx, block.repriced)
 			data.append(_band(ctx, _("Closing Balance"), balance=block.closing))
 		data.append({"_spacer": 1})
 
 	if whole_stock:
+		if ctx.group_by not in RUNNING_GROUPS:
+			data += _reprice_band(ctx, repriced)
 		data.append(_band(ctx, _("Closing Balance"), balance=closing))
+	elif ctx.row_filtered and len(blocks) > 1:
+		grand = _Totals()
+		for block in blocks:
+			for move in block.moves:
+				grand.add(move)
+		data.append(_band(ctx, _("Grand Total"), total=grand))
 	while data and data[-1].get("_spacer"):
 		data.pop()
 	return columns, data
 
 
+def _qty_col(ctx, fieldname, label, width=110):
+	return {"fieldname": fieldname, "label": label, "fieldtype": "Float", "precision": ctx.precision, "width": width}
+
+
+def _money_col(fieldname, label, width=135):
+	return {"fieldname": fieldname, "label": label, "fieldtype": "Currency", "width": width}
+
+
 def _detail_columns(ctx):
 	u = ctx.unit
-	# Budgeted like GL Posting Detail (~1230px) so Balance lands on screen.
 	columns = [
-		{"fieldname": "date", "label": _("Posting Date"), "fieldtype": "Date", "width": 92},
-		{"fieldname": "miti", "label": _("Posting Miti"), "fieldtype": "Data", "width": 88},
+		{"fieldname": "date", "label": _("Date"), "fieldtype": "Date", "width": 106},
+		{"fieldname": "miti", "label": _("Miti"), "fieldtype": "Data", "width": 106},
 		{"fieldname": "voucher_type", "label": _("Voucher Type"), "fieldtype": "Data", "width": 108},
-		{"fieldname": "voucher_no", "label": _("Voucher No."), "fieldtype": "HTML", "width": 168},
-		{"fieldname": "party_name", "label": _("Party Name/Description"), "fieldtype": "Data", "width": 280},
-		{"fieldname": "in_qty", "label": _("In ({0})").format(u), "fieldtype": "Float", "precision": ctx.precision, "width": 110},
-		{"fieldname": "out_qty", "label": _("Out ({0})").format(u), "fieldtype": "Float", "precision": ctx.precision, "width": 110},
-		{"fieldname": "balance", "label": _("Balance ({0})").format(u), "fieldtype": "Float", "precision": ctx.precision, "width": 130},
+		{"fieldname": "voucher_no", "label": _("Voucher No."), "fieldtype": "HTML", "width": 160},
+		{"fieldname": "party_name", "label": _("Party Name/Description"), "fieldtype": "Data", "width": 240},
 	]
-	if ctx.txn_uom:
-		# each row's In / Out is in its own UOM, named in the column after them;
-		# the JS formats each figure at its row's precision (qty_precision)
-		columns[5]["label"], columns[6]["label"] = _("In"), _("Out")
-		columns.insert(7, {"fieldname": "uom", "label": _("UOM"), "fieldtype": "Data", "width": 80})
+	columns += [
+		{"fieldname": "voucher_qty", "label": _("Voucher Qty"), "fieldtype": "Float", "precision": 3, "width": 90},
+		{"fieldname": "uom", "label": _("UOM"), "fieldtype": "Data", "width": 75},
+		_qty_col(ctx, "in_qty", _("In ({0})").format(u)),
+		_qty_col(ctx, "out_qty", _("Out ({0})").format(u)),
+		_qty_col(ctx, "balance", _balance_label(ctx), 130),
+	]
 	if ctx.show_value:
-		columns.append({"fieldname": "value", "label": _("Value"), "fieldtype": "Currency", "width": 140})
+		columns += [
+			_money_col("rate", _("Rate / {0}").format(u), 110),
+			_money_col("value", _("Value")),
+			_money_col("balance_value", _("Running Value") if ctx.row_filtered else _("Stock Value"), 145),
+		]
+	if not ctx.by_warehouse:
+		# last: a purchase or a sale already says which warehouse; kept for exports
+		columns.append({"fieldname": "warehouse", "label": _("Warehouse"), "fieldtype": "Data", "width": 170})
 	return columns
 
 
-def _band(ctx, label, balance=None, in_kg=None, out_kg=None, value=None):
+def _balance_label(ctx):
+	label = _("Running Total ({0})") if ctx.row_filtered else _("Balance ({0})")
+	return label.format(ctx.unit)
+
+
+def _band(ctx, label, balance=None, total=None):
 	"""An Opening / Period Total / Closing line: only the figures it means.
 
-	A balance band states the balance (and its value); Period Total states the
-	period's in and out, and the net change where the balance would be -- so
-	opening + period = closing reads straight down the Balance column, as in
-	GL Posting Detail.
+	Period Total states the net where the balance would be, so opening + period =
+	closing reads straight down the Balance column, and the value column likewise
+	(with the repriced line, where there is one).
 	"""
 	row = {"party_name": label, "_band": 1, "_bold": 1}
-	if ctx.txn_uom and balance is None:
-		# a total adds different sizes together, so it is stated in the balance unit
-		row["uom"] = ctx.unit
 	if balance is not None:
 		row["balance"] = _q(ctx, balance.qty)
 		if ctx.show_value:
-			row["value"] = flt(balance.value, 2)
+			row["rate"] = _r(ctx, balance.rate)
+			row["balance_value"] = flt(balance.value, 2)
 	else:
-		row["in_qty"] = _q(ctx, in_kg or 0.0)
-		row["out_qty"] = _q(ctx, out_kg or 0.0)
-		row["balance"] = _q(ctx, (in_kg or 0.0) - (out_kg or 0.0))
-		if ctx.show_value and value is not None:
-			row["value"] = flt(value, 2)
+		row["in_qty"], row["out_qty"] = _q(ctx, total.in_kg), _q(ctx, total.out_kg)
+		row["balance"] = _q(ctx, total.in_kg - total.out_kg)
+		if ctx.show_value:
+			row["value"] = row["balance_value"] = flt(total.in_value - total.out_value, 2)
 	return row
 
 
-def _move_row(ctx, move, running, same_day=False):
+def _reprice_band(ctx, repriced):
+	"""The change in stock value no voucher caused: stock repriced at a new rate."""
+	if not ctx.show_value or abs(repriced) < VALUE_EPS:
+		return []
+	return [{
+		"party_name": _("Stock repriced at the new rate"), "_band": 1, "_bold": 1,
+		"value": flt(repriced, 2), "balance_value": flt(repriced, 2),
+	}]
+
+
+def _move_row(ctx, move, running):
 	english, _nepali = CATEGORIES[move.category]
 	by_party = ctx.group_by == GROUP_PARTY and (move.party or move.party_id)
 	inward = move.qty > 0
 	row = {
-		"date": "" if same_day else move.posting_date,
-		"miti": "" if same_day else _miti(move.posting_date),
+		"date": move.posting_date,
+		"miti": _miti(move.posting_date),
 		"voucher_type": move.voucher_type,
 		"voucher_no": voucher_link(move.voucher_type, move.voucher_no, move.number),
 		"voucher_number": move.number,
 		# under a party's own heading its name would only repeat; say what moved
-		"party_name": english if by_party else (move.party or english),
+		"party_name": _(english) if by_party else (move.party or _(english)),
+		"warehouse": move.warehouse,
 		"in_qty": _q(ctx, move.qty) if inward else None,
 		"out_qty": _q(ctx, -move.qty) if not inward else None,
 		"category": move.category,
 		"refinery": move.refinery,
 		"narration": move.narration,
 	}
-	if ctx.txn_uom:
-		if move.txn:
-			qty, uom = move.txn
-			row["in_qty" if inward else "out_qty"] = qty
-			row["qty_precision"] = _txn_precision(ctx, uom)
-		row["uom"] = move.txn[1] if move.txn else ctx.unit
+	if move.txn:
+		row["voucher_qty"], row["uom"] = move.txn
+		row["qty_precision"] = _whole(move.txn[0])
+	elif move.cylinders:
+		row["uom"] = _("Mixed")
+	if move.weight_issues:
+		row["flagged"] = 1
 	if running:
 		# a party or refinery has no stock of its own; its rows carry no balance
 		row["balance"] = _q(ctx, move.balance_qty)
 	if ctx.show_value:
 		row["value"] = flt(move.value, 2)
-	for key, count in move.cylinders.items():
-		row["cyl_" + key] = count
+		row["rate"] = _r(ctx, move.value / move.qty) if abs(move.qty) > EPS else None
+		if running:
+			row["balance_value"] = flt(move.balance_value, 2)
 	return row
 
 
 def _subline(ctx, move):
-	"""What moved and the tanker's papers, as one grey line under the movement."""
+	"""What a mixed voucher held and the tanker's papers, as one grey line."""
 	parts = []
-	# a single-UOM movement already states its sizes in In / Out
-	if ctx.show_cylinders and set(move.cylinders) - {"bulk", "loose"} and not (ctx.txn_uom and move.txn):
-		sizes = []
-		for key, count in sorted(move.cylinders.items(), key=lambda kv: ctx.sizes.get(kv[0], ("", 0))[1]):
-			label = ctx.sizes.get(key, (key, 0))[0]
-			shown = flt(count, 3 if key in ("bulk", "loose") else 0)
-			if shown:
-				sizes.append("{0} × {1}".format(label, frappe.format(shown, {"fieldtype": "Float", "precision": 3 if key in ("bulk", "loose") else 0})))
-		if sizes:
-			parts.append(", ".join(sizes))
+	if ctx.show_cylinders and not move.txn and move.cylinders:
+		parts.append(sizes_text(ctx, move))
 	if move.refinery:
 		parts.append(_("Refinery: {0}").format(move.refinery))
 	if move.reference:
@@ -1008,120 +921,284 @@ def _subline(ctx, move):
 		parts.append(_("Vehicle: {0}").format(move.vehicle))
 	if move.remarks:
 		parts.append("⚠ " + "; ".join(move.remarks))
-	return " · ".join(parts)
+	if ctx.show_value and abs(move.repriced) >= VALUE_EPS:
+		parts.append(_("stock repriced by {0}").format(frappe.format(flt(move.repriced, 2), "Currency")))
+	return " · ".join(part for part in parts if part)
 
 
 class _Totals:
-	"""Sums of the visible movements: in/out kg and value, per category, per size."""
+	"""Sums of movements: in/out kg and value, signed kg per category, sold sizes."""
 
 	def __init__(self):
-		self.in_kg = self.out_kg = self.in_value = self.out_value = 0.0
+		self.in_kg = self.out_kg = self.in_value = self.out_value = self.repriced = 0.0
+		self.vouchers = 0
+		# signed: what each category did to the stock
 		self.by_category = {key: 0.0 for key in CATEGORIES}
 		self.sold = {}
 
 	def add(self, move):
+		self.vouchers += 1
 		if move.qty > 0:
 			self.in_kg += move.qty
 			self.in_value += move.value
 		else:
 			self.out_kg -= move.qty
 			self.out_value -= move.value
-		self.by_category[move.category] += abs(move.qty)
+		self.repriced += move.repriced
+		self.by_category[move.category] += move.qty
 		if move.category in ("sale", "sale_return"):
 			sign = 1 if move.category == "sale" else -1
 			for key, count in move.cylinders.items():
 				self.sold[key] = self.sold.get(key, 0.0) + sign * count
 
-	def row(self, ctx, label):
-		row = {
-			"type": label,
-			"in_qty": _q(ctx, self.in_kg),
-			"out_qty": _q(ctx, self.out_kg),
-			"in_value": flt(self.in_value, 2),
-			"out_value": flt(self.out_value, 2),
-			"bold": 1,
-			"is_total": 1,
-		}
-		for key, count in self.sold.items():
-			row["cyl_" + key] = count
-		return row
+
+def _category_columns(ctx):
+	"""A signed-heading column per movement type, so a row reads as a sum."""
+	return [
+		_qty_col(ctx, key, "{0} {1} ({2})".format(CATEGORY_MARK[key], _(english), ctx.unit), 125)
+		for key, (english, _nepali) in CATEGORIES.items()
+		if not ctx.category_filter or key == ctx.category_filter
+	]
+
+
+def _category_cells(ctx, flows):
+	"""Each category as its column states it: a sale under "− Sale" is positive,
+	an adjustment keeps its sign."""
+	return {key: _q(ctx, CATEGORY_SIGN[key] * flows.get(key, 0.0)) for key in CATEGORIES}
 
 
 def _summary_view(ctx, sections, by):
-	"""One row per day (AD + Miti) or per BS month, with the period's flow."""
+	"""One row per day (AD + Miti) or per BS month: opening, what moved, closing."""
 	u = ctx.unit
 	columns = [
 		{"fieldname": "period", "label": _("Miti") if by == "day" else _("Month (BS)"), "fieldtype": "Data", "width": 130},
 	]
 	if by == "day":
 		columns.append({"fieldname": "ad_date", "label": _("Date (AD)"), "fieldtype": "Data", "width": 95})
-	columns.append({"fieldname": "opening_qty", "label": _("Opening ({0})").format(u), "fieldtype": "Float", "precision": ctx.precision, "width": 115})
-	for key, (english, _nepali) in CATEGORIES.items():
-		columns.append({"fieldname": key, "label": "{} ({})".format(_(english), u), "fieldtype": "Float", "precision": ctx.precision, "width": 115})
-	columns.append({"fieldname": "closing_qty", "label": _("Closing ({0})").format(u), "fieldtype": "Float", "precision": ctx.precision, "width": 115})
-	sized = _size_columns(ctx)
-	for col in sized:
-		col["label"] = _("{0} sold").format(col["label"])
-	columns += sized
+	if not ctx.row_filtered:
+		columns.append(_qty_col(ctx, "opening_qty", _("Opening ({0})").format(u), 125))
+	columns += _category_columns(ctx)
+	columns.append(_qty_col(ctx, "closing_qty", _balance_label(ctx) if ctx.row_filtered else _("= Closing ({0})").format(u), 125))
+	if ctx.category_filter in (None, "sale", "sale_return"):
+		for col in _size_columns(ctx):
+			col["label"] = _("{0} sold").format(col["label"])
+			columns.append(col)
 	if ctx.show_value:
-		columns += [
-			{"fieldname": "in_value", "label": _("Received Value"), "fieldtype": "Currency", "width": 135},
-			{"fieldname": "out_value", "label": _("Cost of Issue"), "fieldtype": "Currency", "width": 135},
-			{"fieldname": "closing_value", "label": _("Closing Value"), "fieldtype": "Currency", "width": 140},
-			{"fieldname": "rate", "label": _("Avg Rate / {0}").format(u), "fieldtype": "Currency", "width": 115},
-		]
+		if not ctx.row_filtered:
+			columns.append(_money_col("opening_value", _("Opening Value"), 145))
+		columns += [_money_col("in_value", _("+ Received Value")), _money_col("out_value", _("− Cost of Issue"))]
+		if not ctx.row_filtered:
+			columns += [
+				_money_col("repriced", _("± Repriced")),
+				_money_col("closing_value", _("= Closing Value"), 145),
+				_money_col("rate", _("Avg Rate / {0}").format(u), 115),
+			]
+
+	def cells(opening, closing, total):
+		row = {
+			"opening_qty": _q(ctx, opening.qty),
+			"closing_qty": _q(ctx, closing.qty),
+			"opening_value": flt(opening.value, 2),
+			"in_value": flt(total.in_value, 2),
+			"out_value": flt(total.out_value, 2),
+			"repriced": flt(total.repriced, 2),
+			"closing_value": flt(closing.value, 2),
+			"rate": _r(ctx, closing.rate),
+		}
+		row.update(_category_cells(ctx, total.by_category))
+		row.update({"cyl_" + key: count for key, count in total.sold.items()})
+		return row
 
 	data = []
 	for section in sections.values():
-		if ctx.by_warehouse:
-			data.append({"period": section.key, "bold": 1, "is_heading": 1})
-		buckets = _buckets(ctx, section, by)
 		grand = _Totals()
-		for bucket in buckets:
-			row = {
-				"period": bucket.label,
-				"ad_date": bucket.get("ad_date"),
-				"opening_qty": _q(ctx, bucket.opening.qty),
-				"closing_qty": _q(ctx, bucket.closing.qty),
-				"in_value": flt(bucket.totals.in_value, 2),
-				"out_value": flt(bucket.totals.out_value, 2),
-				"closing_value": flt(bucket.closing.value, 2),
-				"rate": _r(ctx, bucket.closing.rate),
-			}
-			for key, kg in bucket.totals.by_category.items():
-				row[key] = _q(ctx, kg)
-			for key, count in bucket.totals.sold.items():
-				row["cyl_" + key] = count
-			data.append(row)
+		for bucket in _buckets(ctx, section, by):
+			data.append(dict(cells(bucket.opening, bucket.closing, bucket.totals), period=bucket.label, ad_date=bucket.get("ad_date")))
 			for move in bucket.moves:
 				grand.add(move)
-		total = {
-			"period": _("Total"),
-			"opening_qty": _q(ctx, section.opening.qty),
-			"closing_qty": _q(ctx, section.closing.qty),
-			"in_value": flt(grand.in_value, 2),
-			"out_value": flt(grand.out_value, 2),
-			"closing_value": flt(section.closing.value, 2),
-			"rate": _r(ctx, section.closing.rate),
-			"bold": 1,
-			"is_total": 1,
+		data.append(dict(cells(section.opening, section.closing, grand), period=_("Total"), bold=1, is_total=1))
+	return columns, data
+
+
+def _warehouse_rows(ctx, sections):
+	"""[(warehouse, opening, {category: kg}, closing)] and their total, in kg.
+
+	Unfiltered it is the stock position, transfers inside the pool included; with
+	a row filter it is only what the listed movements did in each warehouse.
+	"""
+	found = {}
+	for section in sections.values():
+		if ctx.row_filtered:
+			for move in section.movements:
+				for wh, qty in move.wh_qty.items():
+					opening, flows, closing = found.get(wh, (0.0, {}, 0.0))
+					flows[move.category] = flows.get(move.category, 0.0) + qty
+					found[wh] = (opening, flows, closing + qty)
+		else:
+			for wh, position in section.positions.items():
+				found[wh] = (position.opening, position.flows, position.closing)
+	rows = [
+		(wh, *found[wh])
+		# where the gas comes in, then where it goes out
+		for wh in sorted(found, key=lambda wh: (-found[wh][1].get("purchase", 0.0), -found[wh][2], wh))
+		if abs(found[wh][0]) > EPS or abs(found[wh][2]) > EPS or found[wh][1]
+	]
+	flows = {}
+	for _wh, _opening, moved, _closing in rows:
+		for key, qty in moved.items():
+			flows[key] = flows.get(key, 0.0) + qty
+	total = (_("Total gas"), sum(r[1] for r in rows), flows, sum(r[3] for r in rows))
+	return rows, total
+
+
+def _warehouse_view(ctx, sections):
+	"""The stock position as rows, so it can be exported and printed."""
+	columns = [{"fieldname": "period", "label": _("Warehouse"), "fieldtype": "Data", "width": 260}]
+	if not ctx.row_filtered:
+		columns.append(_qty_col(ctx, "opening_qty", _("Opening ({0})").format(ctx.unit), 125))
+	columns += _category_columns(ctx)
+	columns.append(_qty_col(ctx, "closing_qty", _("Net ({0})").format(ctx.unit) if ctx.row_filtered else _("= Closing ({0})").format(ctx.unit), 125))
+	rows, total = _warehouse_rows(ctx, sections)
+	data = []
+	for label, opening, flows, closing in rows + ([total] if rows else []):
+		row = {"period": label, "opening_qty": _q(ctx, opening), "closing_qty": _q(ctx, closing)}
+		row.update(_category_cells(ctx, flows))
+		data.append(row)
+	if data:
+		data[-1].update(bold=1, is_total=1)
+	return columns, data
+
+
+def _party_view(ctx, sections):
+	"""What each party bought or supplied, biggest first."""
+	columns = [
+		{"fieldname": "period", "label": _("Party"), "fieldtype": "Data", "width": 260},
+		{"fieldname": "vouchers", "label": _("Vouchers"), "fieldtype": "Int", "width": 85},
+	]
+	columns += _category_columns(ctx)
+	columns.append(_qty_col(ctx, "net", _("Net ({0})").format(ctx.unit), 125))
+	columns.append({"fieldname": "last_miti", "label": _("Last (Miti)"), "fieldtype": "Data", "width": 100})
+	if ctx.show_value:
+		columns += [_money_col("in_value", _("Received Value")), _money_col("out_value", _("Cost of Issue"))]
+
+	groups, grand = {}, _Totals()
+	for section in sections.values():
+		for move in section.movements:
+			if not move.visible:
+				continue
+			# only an invoice names a party; a Stock Entry's "party" is its type
+			key = (move.voucher_type in stock_pool.SALE_VOUCHERS, move.party_id) if move.party_id else ("", CATEGORIES[move.category][0])
+			group = groups.setdefault(key, frappe._dict(
+				label=(move.party or move.party_id) if move.party_id else _(CATEGORIES[move.category][0]),
+				total=_Totals(), last=None,
+			))
+			group.total.add(move)
+			grand.add(move)
+			group.last = max(group.last or move.posting_date, move.posting_date)
+
+	def cells(label, total, last):
+		row = {
+			"period": label, "vouchers": total.vouchers, "net": _q(ctx, total.in_kg - total.out_kg),
+			"last_miti": _miti(last) if last else "",
+			"in_value": flt(total.in_value, 2), "out_value": flt(total.out_value, 2),
 		}
-		for key, kg in grand.by_category.items():
-			total[key] = _q(ctx, kg)
-		for key, count in grand.sold.items():
-			total["cyl_" + key] = count
-		data.append(total)
+		row.update(_category_cells(ctx, total.by_category))
+		return row
+
+	ordered = sorted(groups.values(), key=lambda g: -(g.total.in_kg + g.total.out_kg))
+	data = [cells(g.label, g.total, g.last) for g in ordered]
+	if data:
+		data.append(dict(cells(_("Total"), grand, None), bold=1, is_total=1))
+	return columns, data
+
+
+def _size_view(ctx, sections):
+	"""How many of each cylinder size were sold, and what they weigh as booked."""
+	columns = [
+		{"fieldname": "period", "label": _("Cylinder Size"), "fieldtype": "Data", "width": 160},
+		{"fieldname": "sold", "label": _("Sold (pcs)"), "fieldtype": "Int", "width": 110},
+		{"fieldname": "returned", "label": _("Returned (pcs)"), "fieldtype": "Int", "width": 120},
+		{"fieldname": "net", "label": _("Net (pcs)"), "fieldtype": "Int", "width": 110},
+		_qty_col(ctx, "net_qty", _("Net Sold ({0})").format(ctx.unit), 135),
+		{"fieldname": "share", "label": _("Share %"), "fieldtype": "Percent", "width": 90},
+	]
+	sizes = {}
+	for section in sections.values():
+		for move in section.movements:
+			if not move.visible or move.category not in ("sale", "sale_return"):
+				continue
+			out = move.category == "sale"
+			for key, count in move.cylinders.items():
+				size = sizes.setdefault(key, frappe._dict(sold=0.0, returned=0.0, kg=0.0))
+				size["sold" if out else "returned"] += count
+				size.kg += move.size_kg[key] * (1 if out else -1)
+	whole = sum(size.kg for size in sizes.values())
+	data = []
+	for key, size in sorted(sizes.items(), key=lambda kv: ctx.sizes[kv[0]][1]):
+		row = {
+			"period": _(ctx.sizes[key][0]),
+			"net_qty": _q(ctx, size.kg),
+			"share": flt(size.kg / whole * 100, 2) if abs(whole) > EPS else 0,
+		}
+		if key not in ("bulk", "loose"):
+			# bulk and loose gas is weight, it has no pieces
+			row.update(sold=size.sold, returned=size.returned, net=size.sold - size.returned)
+		data.append(row)
+	if data:
+		data.append({"period": _("Total"), "net_qty": _q(ctx, whole), "share": 100, "bold": 1, "is_total": 1})
+	return columns, data
+
+
+def _check_view(ctx):
+	"""Every check, what it found, and the vouchers to open."""
+	columns = [
+		{"fieldname": "detail", "label": _("Check"), "fieldtype": "Data", "width": 470},
+		{"fieldname": "miti", "label": _("Miti"), "fieldtype": "Data", "width": 105},
+		{"fieldname": "voucher_no", "label": _("Voucher No."), "fieldtype": "HTML", "width": 195},
+		{"fieldname": "party", "label": _("Party"), "fieldtype": "Data", "width": 205},
+		{"fieldname": "warehouse", "label": _("Warehouse"), "fieldtype": "Data", "width": 170},
+		{"fieldname": "diff", "label": _("Kg concerned"), "fieldtype": "Float", "precision": 3, "width": 130},
+	]
+	order = {checks.FIX: 0, checks.LOOK: 1, checks.INFO: 2, checks.OK: 3}
+	mark = {checks.FIX: "✖", checks.LOOK: "⚠", checks.INFO: "ℹ", checks.OK: "✔"}
+	data = []
+	for check in sorted(ctx.checks, key=lambda c: order[c.level]):
+		title = "{0}  {1}".format(mark[check.level], check.title)
+		if check.level in (checks.FIX, checks.LOOK):
+			title += " — {0}".format(_("{0} to check").format(check.count))
+		data.append({"detail": title, "check_level": check.level, "bold": 1, "is_heading": 1, "indent": 0})
+		if check.note:
+			data.append({"detail": check.note, "_note": 1, "indent": 1})
+		for row in check.rows:
+			move = row.move or frappe._dict()
+			date = move.posting_date or row.date
+			data.append({
+				"detail": row.detail,
+				"miti": _miti(getdate(date)) if date else "",
+				"voucher_no": voucher_link(move.voucher_type, move.voucher_no, move.number) if move else "",
+				"voucher_number": move.number,
+				"party": move.party,
+				"warehouse": row.warehouse or move.warehouse,
+				"diff": flt(row.diff, 3) if row.diff is not None else None,
+				"indent": 2 if row.kind else 1,
+				"bold": 1 if row.group else 0,
+			})
+		if check.hidden:
+			data.append({"detail": _("… and {0} more").format(check.hidden), "_note": 1, "indent": 1})
+		data.append({"_spacer": 1})
+	while data and data[-1].get("_spacer"):
+		data.pop()
 	return columns, data
 
 
 def _buckets(ctx, section, by):
 	"""Group a section's movements by day or BS month.
 
-	Opening/closing of a bucket are the true pool balance (every movement),
-	the flow columns sum only the visible ones. Monthly lists every BS month in
-	the range, quiet ones included, so a month with no sale still shows its stock.
+	Opening / closing of a bucket are the section's running balance. Monthly lists
+	every BS month in the range, quiet ones included, so a month with no sale
+	still shows its stock.
 	"""
-	from rdp_common_app.utils.bs_boundaries import ad_to_bs, get_bs_month_name, get_bs_month_range
+	from rdp_common_app.utils.bs_boundaries import ad_to_bs, get_bs_month_name
 
 	def month_key(date):
 		bs = ad_to_bs(date)
@@ -1179,22 +1256,26 @@ def _stock_book_view(ctx, sections):
 		num("out_qty", "खर्च परिमाण ({})".format(u)),
 		cur("out_rate", "खर्च दर", 100),
 		cur("out_value", "खर्च रकम"),
-		num("balance_qty", "बाँकी परिमाण ({})".format(u)),
-		cur("rate", "बाँकी दर", 100),
-		cur("balance_value", "बाँकी रकम", 140),
-		{"fieldname": "remarks", "label": "कैफियत", "fieldtype": "Data", "width": 180},
 	]
+	if not ctx.row_filtered:
+		columns += [
+			num("balance_qty", "बाँकी परिमाण ({})".format(u)),
+			cur("rate", "बाँकी दर", 100),
+			cur("balance_value", "बाँकी रकम", 140),
+		]
+	columns.append({"fieldname": "remarks", "label": "कैफियत", "fieldtype": "Data", "width": 180})
 
 	data = []
 	for section in sections.values():
 		if ctx.by_warehouse:
 			data.append({"particulars": section.key, "bold": 1, "is_heading": 1})
-		op = section.opening
-		data.append({
-			"miti": _miti(ctx.from_date), "particulars": "अघिल्लो मौज्दात (Opening)",
-			"balance_qty": _q(ctx, op.qty), "rate": _r(ctx, op.rate),
-			"balance_value": flt(op.value, 2), "bold": 1, "is_balance": 1,
-		})
+		if not ctx.row_filtered:
+			op = section.opening
+			data.append({
+				"miti": _miti(ctx.from_date), "particulars": "अघिल्लो मौज्दात (Opening)",
+				"balance_qty": _q(ctx, op.qty), "rate": _r(ctx, op.rate),
+				"balance_value": flt(op.value, 2), "bold": 1, "is_balance": 1,
+			})
 		total = _Totals()
 		for move in section.movements:
 			if not move.visible:
@@ -1202,7 +1283,8 @@ def _stock_book_view(ctx, sections):
 			total.add(move)
 			english, nepali = CATEGORIES[move.category]
 			qty = _q(ctx, abs(move.qty))
-			rate = flt(abs(move.value) / qty, 4) if qty else 0
+			# from the exact kg: the shown quantity is rounded
+			rate = _r(ctx, abs(move.value / move.qty)) if abs(move.qty) > EPS else 0
 			inward = move.qty > 0
 			data.append({
 				"miti": _miti(move.posting_date),
@@ -1227,12 +1309,18 @@ def _stock_book_view(ctx, sections):
 			"out_qty": _q(ctx, total.out_kg), "out_value": flt(total.out_value, 2),
 			"bold": 1, "is_total": 1,
 		})
-		cl = section.closing
-		data.append({
-			"miti": _miti(ctx.to_date), "particulars": "बाँकी मौज्दात (Closing)",
-			"balance_qty": _q(ctx, cl.qty), "rate": _r(ctx, cl.rate),
-			"balance_value": flt(cl.value, 2), "bold": 1, "is_balance": 1,
-		})
+		if not ctx.row_filtered:
+			if abs(section.repriced) >= VALUE_EPS:
+				data.append({
+					"particulars": "मौज्दात पुनर्मूल्याङ्कन (Repriced)",
+					"balance_value": flt(section.repriced, 2), "bold": 1,
+				})
+			cl = section.closing
+			data.append({
+				"miti": _miti(ctx.to_date), "particulars": "बाँकी मौज्दात (Closing)",
+				"balance_qty": _q(ctx, cl.qty), "rate": _r(ctx, cl.rate),
+				"balance_value": flt(cl.value, 2), "bold": 1, "is_balance": 1,
+			})
 	return columns, data
 
 
@@ -1315,58 +1403,122 @@ def _refinery_row(ctx, r, net_total):
 # ----------------------------------------------- message, chart, cards
 
 
+def _shows_position(ctx):
+	"""Whether the panel states the stock; the cards then would only repeat it."""
+	if ctx.row_filtered or ctx.view == VIEW_CHECK:
+		return False
+	return not (ctx.view == VIEW_SUMMARY and ctx.group_by == GROUP_WAREHOUSE)
+
+
 def _message(ctx, sections):
-	"""Plain-language warnings about the data, so a strange balance explains itself."""
-	notes = []
-	for section in sections.values():
-		where = " ({})".format(section.key) if section.key else ""
-		low = min([section.opening] + [frappe._dict(qty=m.balance_qty, d=m.posting_date) for m in section.movements], key=lambda b: b.qty)
-		if low.qty < -EPS:
-			first = next((m for m in section.movements if m.balance_qty < -EPS), None)
-			when = _("before this period") if section.opening.qty < -EPS or not first else frappe.format(first.posting_date, "Date")
-			notes.append(_(
-				"Stock{0} is below zero from {1} (lowest {2} {3}). Gas was sold without a matching purchase "
-				"or opening stock in the system."
-			).format(where, when, frappe.format(_q(ctx, low.qty), "Float"), ctx.unit))
-		has_receipt = section.had_cost_before or any(m.booked_qty > EPS for m in section.movements)
-		if ctx.show_value and not has_receipt:
-			notes.append(_("No purchase cost is recorded{0} up to {1}, so values show 0. Enter the opening stock "
-				"(Stock Reconciliation) or purchases to value it.").format(where, frappe.format(ctx.to_date, "Date")))
-
-	for (uom, factor), count in sorted(ctx.factor_mismatch.items()):
-		notes.append(_("{0} line(s) in this period book \"{1}\" as {2} kg each. Booked kg is shown; fix the UOM "
-			"conversion on the item.").format(count, uom, factor))
-
-	zero = sum(m.stored_zero for s in sections.values() for m in s.movements)
-	if ctx.show_value and zero:
-		notes.append(_("ERPNext booked {0} issue entries at zero cost; values here are this report's moving "
-			"average, so they will differ from ERPNext's Stock Ledger and the GL.").format(zero))
-
-	if not notes:
+	"""The panel above the table: stock position, and what to know before reading it."""
+	if ctx.view == VIEW_CHECK:
+		# the table says it all, check by check
 		return None
-	items = "".join("<li>{}</li>".format(frappe.utils.escape_html(n)) for n in notes)
-	return '<div class="gas-ledger-notes"><ul style="margin:0;padding-left:18px">{}</ul></div>'.format(items)
+	notes = []
+	if ctx.row_filtered:
+		notes.append(_("A filter is on: only the matching movements are listed and totalled. Opening and closing "
+			"stock are not shown; clear Movement, Refinery, Customer, Supplier and Branch to see them."))
+	else:
+		negative = False
+		for section in sections.values():
+			low, since = stock_pool.lowest(section)
+			if low < -EPS:
+				negative = True
+				notes.append(_("Stock{0} is below zero {1} (lowest {2} {3}): more gas has gone out than the system has "
+					"coming in.").format(
+					" ({})".format(section.key) if section.key else "",
+					_("since before this period") if not since else _("from {0}").format(_miti(since)),
+					_headline(ctx, low), ctx.unit))
+		if negative and ctx.show_value:
+			notes.append(_("Values are provisional while stock is below zero."))
+	if ctx.show_value:
+		for section in sections.values():
+			if not section.has_cost:
+				notes.append(_("No purchase cost is recorded{0} up to {1}, so values show 0.").format(
+					" ({})".format(section.key) if section.key else "", _miti(ctx.to_date)))
+
+	html = []
+	if _shows_position(ctx):
+		html.append(_position_html(ctx, sections))
+	if notes:
+		html.append('<ul class="gsl-notes">{}</ul>'.format(
+			"".join("<li>{}</li>".format(frappe.utils.escape_html(n)) for n in notes)))
+	if ctx.view == VIEW_LEDGER:
+		count = checks.open_count(ctx.checks)
+		text = _("{0} item(s) to check in this period").format(count) if count else _("The data checks found nothing wrong")
+		html.append('<div class="gsl-check-line {0}"><span>{1}</span> <a class="gsl-open-checks">{2}</a></div>'.format(
+			"gsl-bad" if count else "gsl-good", frappe.utils.escape_html(text), _("Open Data Check")))
+	return '<div class="gsl-panel">{}</div>'.format("".join(html)) if html else None
+
+
+def _headline(ctx, kg):
+	return frappe.format(flt(kg / ctx.factor, ctx.headline), {"fieldtype": "Float", "precision": ctx.headline})
+
+
+def _position_html(ctx, sections):
+	"""Opening + purchase − sale … = closing, per warehouse and for the gas as one."""
+	rows, total = _warehouse_rows(ctx, sections)
+	if not rows:
+		return ""
+	if len(rows) == 1:
+		rows = []
+	# a column nothing moved through is left out, the sale and purchase ones never
+	keys = [k for k in CATEGORIES if k in ("purchase", "sale") or abs(total[2].get(k, 0.0)) > EPS or any(abs(r[2].get(k, 0.0)) > EPS for r in rows)]
+	esc = frappe.utils.escape_html
+
+	def number(kg):
+		shown = _headline(ctx, kg)
+		return '<td class="{0}">{1}</td>'.format("gsl-neg" if flt(kg / ctx.factor, ctx.headline) < 0 else "", esc(str(shown)))
+
+	head = [_("Stock ({0})").format(ctx.unit), _("Opening")]
+	head += ["{0} {1}".format(CATEGORY_MARK[k], _(CATEGORIES[k][0])) for k in keys] + [_("= Closing")]
+	body = []
+	for label, opening, flows, closing in rows + [total]:
+		cells = "".join(number(CATEGORY_SIGN[k] * flows.get(k, 0.0) + 0.0) for k in keys)
+		label = label.rsplit(" - ", 1)[0]
+		body.append("<tr><td>{0}</td>{1}{2}{3}</tr>".format(esc(label), number(opening), cells, number(closing)))
+
+	facts = [period_label(ctx.from_date, ctx.to_date) or "{0} – {1}".format(_miti(ctx.from_date), _miti(ctx.to_date))]
+	sold = -(total[2].get("sale", 0.0) + total[2].get("sale_return", 0.0))
+	if ctx.weight_item and sold > EPS:
+		pieces = frappe.format(cint(sold / DOMESTIC_CYLINDER_KG), {"fieldtype": "Float", "precision": 0})
+		facts.append(_("net sale = {0} cylinders of 14.2 kg").format(pieces))
+	if ctx.show_value:
+		label = _("closing value (provisional) {0}") if total[3] < -EPS else _("closing value {0}")
+		value = flt(sum(s.closing.value for s in sections.values()), 2)
+		facts.append(label.format(frappe.utils.fmt_money(value, currency="NPR")))
+	caption = '<div class="gsl-caption">{0}</div>'.format(esc("   ·   ".join(facts)))
+	return caption + '<div class="gsl-position-wrap"><table class="gsl-position"><thead><tr>{0}</tr></thead><tbody>{1}</tbody></table></div>'.format(
+		"".join("<th>{}</th>".format(esc(h)) for h in head), "".join(body))
 
 
 def _chart(ctx, sections):
-	if ctx.view not in (VIEW_DAILY, VIEW_MONTHLY) or len(sections) != 1:
+	"""Summary by month or day: what came in against what went out."""
+	if ctx.view != VIEW_SUMMARY or ctx.group_by not in (GROUP_MONTH, GROUP_DAY) or len(sections) != 1:
 		return None
-	section = next(iter(sections.values()))
-	buckets = _buckets(ctx, section, "day" if ctx.view == VIEW_DAILY else "month")
+	buckets = _buckets(ctx, next(iter(sections.values())), "day" if ctx.group_by == GROUP_DAY else "month")
 	if len(buckets) < 2:
 		return None
 	return {
 		"data": {
-			"labels": [b.label for b in buckets],
-			"datasets": [{"name": _("Closing ({0})").format(ctx.unit), "values": [_q(ctx, b.closing.qty) for b in buckets]}],
+			# a day reads "07-15": the year is the period's
+			"labels": [b.label[5:] if ctx.group_by == GROUP_DAY else b.label for b in buckets],
+			"datasets": [
+				{"name": _("In ({0})").format(ctx.unit), "values": [flt(b.totals.in_kg / ctx.factor, ctx.headline) for b in buckets]},
+				{"name": _("Out ({0})").format(ctx.unit), "values": [flt(b.totals.out_kg / ctx.factor, ctx.headline) for b in buckets]},
+			],
 		},
-		"type": "line",
-		"lineOptions": {"regionFill": 1},
+		"type": "bar",
+		"colors": ["#16a34a", "#2563eb"],
 		"fieldtype": "Float",
 	}
 
 
 def _cards(ctx, sections):
+	"""Headline figures where the panel does not already state them."""
+	if ctx.view == VIEW_CHECK or _shows_position(ctx):
+		return None
 	opening = sum(s.opening.qty for s in sections.values())
 	closing = sum(s.closing.qty for s in sections.values())
 	value = sum(s.closing.value for s in sections.values())
@@ -1375,9 +1527,13 @@ def _cards(ctx, sections):
 		for move in section.movements:
 			if move.visible:
 				total.add(move)
-	received = total.by_category["purchase"] - total.by_category["purchase_return"]
-	sold = total.by_category["sale"] - total.by_category["sale_return"]
-	q = lambda kg: frappe.format(_q(ctx, kg), {"fieldtype": "Float", "precision": ctx.precision})
+	received = total.by_category["purchase"] + total.by_category["purchase_return"]
+	sold = -(total.by_category["sale"] + total.by_category["sale_return"])
+	adjusted = total.by_category["other"]
+
+	def q(kg):
+		return _headline(ctx, kg)
+
 	month = period_label(ctx.from_date, ctx.to_date)
 	cards = [
 		{
@@ -1385,16 +1541,47 @@ def _cards(ctx, sections):
 			"value": month or "{0} – {1}".format(_miti(ctx.from_date), _miti(ctx.to_date)),
 			"datatype": "Data",
 		},
+	]
+	if ctx.row_filtered:
+		return cards + _filtered_cards(ctx, sections, total, received, sold, q)
+	cards += [
 		{"label": _("Opening ({0})").format(ctx.unit), "value": q(opening), "datatype": "Data"},
 		{"label": _("Purchased, net ({0})").format(ctx.unit), "value": q(received), "datatype": "Data", "indicator": "Green"},
 		{"label": _("Sold, net ({0})").format(ctx.unit), "value": q(sold), "datatype": "Data", "indicator": "Blue"},
+	]
+	if abs(adjusted) > EPS:
+		cards.append({"label": _("Adjusted ({0})").format(ctx.unit), "value": q(adjusted), "datatype": "Data", "indicator": "Orange"})
+	cards += [
 		{"label": _("Closing ({0})").format(ctx.unit), "value": q(closing), "datatype": "Data",
 		 "indicator": "Red" if closing < -EPS else "Green"},
 	]
 	if ctx.weight_item:
 		cards.append({"label": _("Sold as 14.2 kg cylinders"), "value": cint(sold / DOMESTIC_CYLINDER_KG), "datatype": "Int"})
 	if ctx.show_value:
-		cards.append({"label": _("Closing Value"), "value": value, "datatype": "Currency"})
+		label = _("Closing Value (provisional)") if closing < -EPS else _("Closing Value")
+		cards.append({"label": label, "value": value, "datatype": "Currency"})
+	return cards
+
+
+def _filtered_cards(ctx, sections, total, received, sold, q):
+	"""Cards of a filtered report: what the listed movements add up to."""
+	cards = [{"label": _("Vouchers"), "value": sum(len(s.movements) for s in sections.values()), "datatype": "Int"}]
+	if ctx.category_filter:
+		cards.append({
+			"label": "{0} ({1})".format(_(CATEGORIES[ctx.category_filter][0]), ctx.unit),
+			"value": q(CATEGORY_SIGN[ctx.category_filter] * total.by_category[ctx.category_filter]),
+			"datatype": "Data",
+			"indicator": "Blue",
+		})
+	else:
+		cards += [
+			{"label": _("Purchased, net ({0})").format(ctx.unit), "value": q(received), "datatype": "Data", "indicator": "Green"},
+			{"label": _("Sold, net ({0})").format(ctx.unit), "value": q(sold), "datatype": "Data", "indicator": "Blue"},
+		]
+	if ctx.weight_item and abs(sold) > EPS:
+		cards.append({"label": _("Sold as 14.2 kg cylinders"), "value": cint(sold / DOMESTIC_CYLINDER_KG), "datatype": "Int"})
+	if ctx.show_value:
+		cards.append({"label": _("Net Value"), "value": total.in_value - total.out_value, "datatype": "Currency"})
 	return cards
 
 
@@ -1501,12 +1688,12 @@ def period_label(from_date, to_date):
 
 @frappe.whitelist()
 def get_units(item_code):
-	"""The units the Show Quantity In filter offers: Transaction UOM (the default),
-	MT and Kg, then the item's UOMs by size."""
+	"""The units the Show Quantity In filter offers: MT (the default) and Kg, then
+	the item's UOMs by size."""
 	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
 	if not stock_uom:
 		return []
-	return [UNIT_TXN] + [unit for unit, _factor in _units(item_code, stock_uom)]
+	return [unit for unit, _factor in _units(item_code, stock_uom)]
 
 
 @frappe.whitelist()
@@ -1521,6 +1708,8 @@ def get_refineries():
 @frappe.whitelist()
 def get_default_item(company):
 	"""The company's gas item, so the report opens on the thing people ask about."""
+	if company not in frappe.get_list("Company", pluck="name"):
+		return None
 	return frappe.db.get_value(
 		"Item",
 		{"item_name": GAS_ITEM_NAME, "custom_company": company, "disabled": 0, "is_stock_item": 1},

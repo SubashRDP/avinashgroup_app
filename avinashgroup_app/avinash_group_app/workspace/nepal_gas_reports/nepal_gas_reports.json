@@ -221,7 +221,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Sales",
-   "link_count": 7,
+   "link_count": 8,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -248,6 +248,18 @@
    "type": "Link",
    "dependencies": "",
    "description": "Item-wise totals, branch or company comparison"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Daily Sales and Purchase",
+   "link_count": 0,
+   "link_to": "Daily Sales and Purchase",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link",
+   "dependencies": "",
+   "description": "Day-by-day sales and purchase totals from bills"
   },
   {
    "hidden": 0,
@@ -413,7 +425,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Stock",
-   "link_count": 3,
+   "link_count": 4,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -428,6 +440,18 @@
    "type": "Link",
    "dependencies": "",
    "description": "Gas stock movement with running balance"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Inventory Report",
+   "link_count": 0,
+   "link_to": "Inventory Report",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link",
+   "dependencies": "",
+   "description": "Stock, value, turnover and reorder by item"
   },
   {
    "hidden": 0,
@@ -734,7 +758,7 @@
    "description": "Landed cost per LC"
   }
  ],
- "modified": "2026-11-19 12:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Avinash Group App",
  "name": "Nepal Gas Reports",

@@ -54,7 +54,7 @@ class ReversalError(frappe.ValidationError):
 
 
 def run(company, years=None, commit=False, confirm=None, include_8283=False, report_only=False,
-		temp_account=None, tag_party=None, since=None):
+		temp_account=None, tag_party=None, since=None, top_up=False):
 	"""Report, post, check and roll back; keep the result only with commit and confirm.
 
 	company: abbreviation. years: "79/80,80/81" or a list; default every year with a balance
@@ -62,6 +62,8 @@ def run(company, years=None, commit=False, confirm=None, include_8283=False, rep
 	temp_account: needed only if the company has none or several Temporary accounts.
 	tag_party: {"<account>": ["Supplier", "<code>"]} for party-less Receivable / Payable amounts.
 	since: list ledger rows of these years changed after this time.
+	top_up: a year already reversed has moved since (old_year_reconcile step "pay" linking advance
+	receipts posts Cr Debtors / Dr Advance in the old year): post a second, small reversal.
 	Raises ReversalError; the database is then as it was. Returns the result as a dict.
 	"""
 	commit, include_8283, report_only = cint(commit), cint(include_8283), cint(report_only)
@@ -74,7 +76,7 @@ def run(company, years=None, commit=False, confirm=None, include_8283=False, rep
 		# Earlier work of this connection must not end up in our transaction.
 		frappe.db.rollback()
 		with guarded_run() as real_commit:
-			job = Job(company, years, include_8283, temp_account, tag_party or {}, since)
+			job = Job(company, years, include_8283, temp_account, tag_party or {}, since, cint(top_up))
 			job.report()
 			if report_only or not job.todo:
 				print("\nNothing posted." if report_only else "\nNothing to post: every year asked for is zero.")
@@ -129,8 +131,8 @@ def guarded_run():
 
 
 class Job:
-	def __init__(self, company, years, include_8283, temp_account, tag_party, since):
-		self.company, self.tag_party, self.since = company, tag_party, since
+	def __init__(self, company, years, include_8283, temp_account, tag_party, since, top_up=0):
+		self.company, self.tag_party, self.since, self.top_up = company, tag_party, since, top_up
 		self.abbr = frappe.get_cached_value("Company", company, "abbr")
 		self.temp = find_temp_account(company, temp_account)
 		self.posted, self.parties = [], defaultdict(list)
@@ -178,6 +180,8 @@ class Job:
 			paisa = -round(flt(r.net) * 100)
 			if not paisa:
 				continue
+			if r.account == self.temp and not r.l_party:
+				continue  # the balancing line below sets it: reversing it first comes to the same figure
 			if self.why_left_out(r):
 				left.append(frappe._dict(r, paisa=paisa, why=self.why_left_out(r)))
 				continue
@@ -264,6 +268,8 @@ class Job:
 		for y in self.todo:
 			for name, ds in frappe.get_all("Journal Entry", {"company": self.company, "posting_date": y.end, "docstatus": ["<", 2],
 					"user_remark": ["like", f"{REMARK} {y.name}:%"]}, ["name", "docstatus"], as_list=True):
+				if self.top_up and ds == 1:
+					continue
 				yield f"{y.name}: {name} is a {'posted' if ds else 'draft'} reversal, but the year is not zero. Review it first."
 			for name in frappe.get_all("Journal Entry", {"company": self.company, "posting_date": y.end, "docstatus": 1,
 					"custom_p_type": JV_TYPE, "user_remark": ["not like", f"{REMARK} {y.name}:%"]}, pluck="name"):
@@ -338,7 +344,9 @@ class Job:
 				"naming_series": "ACC-JV-.YYYY.-", "voucher_type": "Journal Entry", "custom_p_type": JV_TYPE,
 				"custom_document_no": self.free_document_no(year), "company": self.company, "posting_date": year.end,
 				"title": f"{REMARK} {year.name.replace('/', '.')}",
-				"user_remark": f"{REMARK} {year.name}: every account's movement for {year.name} reversed, one line per account "
+				"user_remark": f"{REMARK} {year.name}: " + ("top-up: what moved after the first reversal of the year "
+					"(receipts linked to bills by old_year_reconcile) reversed. " if self.top_up else "") +
+					f"every account's movement for {year.name} reversed, one line per account "
 					f"(per party / cost center where ERPNext needs it). The real figures for {year.name} from FACT replace it.",
 			})
 			for l in lines:

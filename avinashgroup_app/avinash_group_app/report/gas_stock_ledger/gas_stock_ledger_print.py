@@ -1,7 +1,8 @@
 # Copyright (c) 2026, Raindrop and contributors
 # For license information, please see license.txt
 
-"""Gas Stock Ledger, printed as the legacy Posting Detail page.
+"""Gas Stock Ledger, printed: the Ledger as the legacy Posting Detail page or the
+Standard one, every other view as a landscape table (table_html).
 
 The same page General Ledger Posting Detail prints ("Normal Sub Ledger - Detail -
 Posting Detail"), with quantities where money was: the masthead, the boxed
@@ -71,18 +72,7 @@ def _capped(lines, limit=None):
 
 
 def _flow_label(ctx, label):
-	"""'In (MT)' -- or bare 'In' under Transaction UOM, where each row names its own UOM."""
-	return label if ctx.txn_uom else "{0} ({1})".format(label, ctx.unit)
-
-
-def _unit_label(ctx):
-	"""What the quantities are in, for a print's masthead and parameters."""
-	return _("Transaction UOM (totals in {0})").format(ctx.unit) if ctx.txn_uom else ctx.unit
-
-
-def _flow_text(ctx, text):
-	"""A band's In / Out figure; under Transaction UOM it says its unit."""
-	return "{0} {1}".format(text, ctx.unit) if text and ctx.txn_uom else text
+	return "{0} ({1})".format(label, ctx.unit)
 
 
 def _fmt_qty(value, precision):
@@ -104,7 +94,7 @@ def _frame(ctx, head, page_no, total_pages):
 	"""Masthead, rules, the boxed column heads and the foot, on every page."""
 	pt, at = glpd._pt, glpd._set_y
 	right = glpd.PRINT_PAGE_W - 16.0
-	u = ctx.unit
+	balance_label = gsl._balance_label(ctx)
 	items = [
 		{"kind": "rule", "y": 14.4, "w": 1.5, "colour": "#000"},
 		at(pt(X.code, "{0}{1}".format(head.company, " FY [{0}]".format(head.fy) if head.fy else ""), bold=True), 17.3),
@@ -118,7 +108,7 @@ def _frame(ctx, head, page_no, total_pages):
 		at(
 			pt(
 				right,
-				"Quantity in {0}{1}".format(_unit_label(ctx), " · Amount in Nepalese Rupee ( NPR )" if ctx.show_value else ""),
+				"Quantity in {0}{1}".format(ctx.unit, " · Amount in Nepalese Rupee ( NPR )" if ctx.show_value else ""),
 				align="r",
 			),
 			88.2,
@@ -134,7 +124,7 @@ def _frame(ctx, head, page_no, total_pages):
 		at(pt(X.text, "Party / Description", bold=True), 134.5),
 		at(pt(X.qty_in, _flow_label(ctx, "In"), bold=True, align="r"), 134.5),
 		at(pt(X.qty_out, _flow_label(ctx, "Out"), bold=True, align="r"), 134.5),
-		at(pt(578.0, "Balance ({0})".format(u), bold=True, align="r"), 134.5),
+		at(pt(578.0, balance_label, size=glpd._fit(balance_label, 64.0, 9.0, True), bold=True, align="r"), 134.5),
 	]
 	label = "Design Name : "
 	items.append(at(pt(X.code, label, size=6.0, bold=True), 813.4))
@@ -165,12 +155,6 @@ def _pages(ctx, sections):
 	def amount_run(x, text, bold=False):
 		return pt(x, text, size=glpd._fit(text, QTY_W, 9.0, bold), bold=bold, align="r")
 
-	def moved(move):
-		"""A movement's In / Out figure: its own UOM under Transaction UOM."""
-		if ctx.txn_uom:
-			return gsl._txn_text(ctx, move) if move.txn else _flow_text(ctx, qty(abs(move.qty)))
-		return qty(abs(move.qty))
-
 	def heading(code, desc):
 		runs = []
 		if code:
@@ -186,6 +170,8 @@ def _pages(ctx, sections):
 		text = "Value : {0}".format(_fmt_npr(bal.value) or "0.00")
 		if bal.rate:
 			text += "   @ {0} / {1}".format(_fmt_npr(gsl._r(ctx, bal.rate)), ctx.unit)
+		if bal.qty < -gsl.EPS:
+			text += "   (provisional)"
 		return [[pt(X.text, text)]]
 
 	def band(label, net_kg=None, in_kg=0.0, out_kg=0.0, bal=None, rule=None, rule_after=False, flow=False):
@@ -201,9 +187,9 @@ def _pages(ctx, sections):
 				side = "{0} {1}".format(ctx.unit, "IN" if net_kg > 0 else "OUT")
 			runs.append(pt(X.side, side, bold=True))
 		if qty(in_kg):
-			runs.append(amount_run(X.qty_in, _flow_text(ctx, qty(in_kg))))
+			runs.append(amount_run(X.qty_in, qty(in_kg)))
 		if qty(out_kg):
-			runs.append(amount_run(X.qty_out, _flow_text(ctx, qty(out_kg))))
+			runs.append(amount_run(X.qty_out, qty(out_kg)))
 		if bal is not None:
 			runs.append(amount_run(X.balance, balance(bal.qty), bold=True))
 		lines = [runs] + (value_line(bal) if bal is not None else [])
@@ -212,23 +198,13 @@ def _pages(ctx, sections):
 	def text_lines(text):
 		return [[pt(X.text, line)] for line in glpd._wrap_pt(text, TEXT_W)]
 
-	def cylinders(move):
-		parts = []
-		for key, count in sorted(move.cylinders.items(), key=lambda kv: ctx.sizes.get(kv[0], ("", 0))[1]):
-			label = ctx.sizes.get(key, (key, 0))[0]
-			shown = _fmt_qty(count, 3 if key in ("bulk", "loose") else 0)
-			if shown:
-				parts.append("{0} × {1}".format(label, shown))
-		return ", ".join(parts)
-
 	def movement_fields(move, running):
 		english, _nepali = gsl.CATEGORIES[move.category]
 
 		# What moved, in which sizes, at what cost -- one line where it fits.
 		detail = [english]
-		# a load booked only in bulk or loose kg would just repeat the In / Out figure
-		if ctx.show_cylinders and set(move.cylinders) - {"bulk", "loose"} and not (ctx.txn_uom and move.txn):
-			detail.append(cylinders(move))
+		if ctx.show_cylinders and gsl.voucher_qty_text(ctx, move):
+			detail.append(gsl.voucher_qty_text(ctx, move))
 		if ctx.show_value and abs(move.value) >= 0.005:
 			from avinashgroup_app.avinash_group_app.report.custom_ledger.custom_ledger import _fmt_npr
 
@@ -246,7 +222,7 @@ def _pages(ctx, sections):
 			pt(X.voucher, voucher, size=min(9.0, round(9.0 * glpd.PRINT_VOUCHER_W / max(glpd._text_pt(voucher), 1), 2))),
 			pt(X.text, desc[0]),
 		]
-		figure = moved(move)
+		figure = qty(abs(move.qty))
 		first.append(amount_run(X.qty_in if move.qty > 0 else X.qty_out, figure))
 		if running:
 			first.append(amount_run(X.balance, balance(move.balance_qty)))
@@ -276,7 +252,7 @@ def _pages(ctx, sections):
 		sub_line = heading(block.code, block.desc) if block.sub else None
 		context = [item_line] + ([sub_line] if sub_line else [])
 		head = ([item_line] if index == 0 else []) + ([sub_line] if sub_line else [])
-		if block.running:
+		if block.running and not ctx.row_filtered:
 			head.append(band(_("Opening Balance"), block.opening.qty, bal=block.opening))
 		units.append({"fields": head, "ctx": context, "head": True})
 
@@ -289,13 +265,28 @@ def _pages(ctx, sections):
 				out_kg -= move.qty
 
 		tail = [band(_("Period Total"), in_kg - out_kg, in_kg, out_kg, rule=glpd.PRINT_GREY_RULE, flow=True)]
-		if block.running:
+		if block.running and not ctx.row_filtered:
+			if ctx.show_value and abs(block.repriced) >= gsl.VALUE_EPS:
+				from avinashgroup_app.avinash_group_app.report.custom_ledger.custom_ledger import _fmt_npr
+
+				tail.append({"lines": [[pt(X.text, "Stock repriced : {0}".format(_fmt_npr(block.repriced)))]]})
 			tail.append(band(_("Closing Balance"), block.closing.qty, bal=block.closing))
 		units.append({"fields": tail, "ctx": context, "head": False})
 
 	if not blocks:
 		units.append({"fields": [item_line], "ctx": [], "head": True})
-	if ctx.group_by not in gsl.RUNNING_GROUPS or len(blocks) != 1:
+	if ctx.row_filtered:
+		if len(blocks) > 1:
+			grand = gsl._Totals()
+			for block in blocks:
+				for move in block.moves:
+					grand.add(move)
+			total_band = band(
+				_("Grand Total"), grand.in_kg - grand.out_kg, grand.in_kg, grand.out_kg,
+				rule=glpd.PRINT_GREY_RULE, rule_after=True, flow=True,
+			)
+			units.append({"fields": [total_band], "ctx": [item_line], "head": False})
+	elif ctx.group_by not in gsl.RUNNING_GROUPS or len(blocks) != 1:
 		# the stock itself, under blocks that are not the stock -- the legacy
 		# print's Balance line for a ledger with sub ledgers
 		units.append(
@@ -347,7 +338,7 @@ def _parameters(ctx):
 			("Group By", ctx.group_by),
 		],
 		[
-			("Quantity In", _unit_label(ctx)),
+			("Quantity In", ctx.unit),
 			("Warehouses", listed(chosen_warehouses) if chosen_warehouses else "All (one stock)"),
 			("Movement", f.get("voucher_category") or "All"),
 		],
@@ -430,7 +421,7 @@ def _std_info(ctx, filters):
 	pairs = [
 		(_("Item"), "{0}  {1}".format(ctx.item.name, ctx.item.item_name or "")),
 		(_("Group by"), ctx.group_by),
-		(_("Quantity in"), _unit_label(ctx)),
+		(_("Quantity in"), ctx.unit),
 		(_("Warehouses"), listed(chosen) if chosen else _("All, as one stock")),
 		(_("Movement"), filters.get("voucher_category") or _("All")),
 		(_("Party"), ctx.customer or ctx.supplier or _("All")),
@@ -439,13 +430,16 @@ def _std_info(ctx, filters):
 		(_("Narration"), _("Shown") if ctx.show_narration else _("Hidden")),
 	]
 	now = frappe.utils.now_datetime()
-	notes = [_("Balance runs across every movement of the stock; the filters choose only which rows are listed.")]
+	if ctx.row_filtered:
+		notes = [_("Filtered: the running total adds only the rows listed; it is not the stock balance.")]
+	else:
+		notes = [_("Balance runs across every movement of the stock.")]
 	if ctx.show_value:
 		notes.append(_("Values are at the moving-average cost of the pooled stock."))
 	return frappe._dict(
 		company=ctx.company,
 		left="   ·   ".join(
-			p for p in (_("Fiscal Year {0}").format(fy) if fy else "", _("Quantity in {0}").format(_unit_label(ctx)),
+			p for p in (_("Fiscal Year {0}").format(fy) if fy else "", _("Quantity in {0}").format(ctx.unit),
 			            _("Amounts in NPR") if ctx.show_value else "") if p
 		),
 		period="{0}{1} – {2} BS   ·   {3} – {4} AD".format(
@@ -462,7 +456,6 @@ def _std_info(ctx, filters):
 def _std_frame(ctx, info, page_no, total_pages):
 	"""Masthead, the first page's filters, the column heads and the foot."""
 	S, pt, at = glpd.STD, glpd._pt, glpd._set_y
-	u = ctx.unit
 	items = [
 		at(pt(S.left, info.company, size=12.5, bold=True, colour=S.ink), 28.0),
 		at(pt(S.right, _("Gas Stock Ledger"), size=15.0, bold=True, align="r", colour=S.ink), 26.5),
@@ -488,7 +481,7 @@ def _std_frame(ctx, info, page_no, total_pages):
 		(S.text, _("Particulars"), "l"),
 		(S.debit, _flow_label(ctx, _("In")), "r"),
 		(S.credit, _flow_label(ctx, _("Out")), "r"),
-		(S.balance, _("Balance ({0})").format(u), "r"),
+		(S.balance, gsl._balance_label(ctx), "r"),
 	):
 		items.append(at(pt(x, label, size=glpd._fit(label, 64.0, 7.5, True), bold=True, align=align, colour=S.ink), head_y + 4.25))
 	items.append({"kind": "rule", "x": S.left, "width": S.right - S.left, "y": head_y + 16.0, "w": 0.6, "colour": S.faint})
@@ -515,11 +508,8 @@ def _std_pages(ctx, sections, info):
 	def qty_text(kg):
 		return _fmt_qty(gsl._q(ctx, kg), ctx.precision)
 
-	def amt(kg, x, bold=False, colour=None, move=None):
+	def amt(kg, x, bold=False, colour=None):
 		text = qty_text(kg)
-		if ctx.txn_uom:
-			# a movement in its own UOM; a total (or a mixed voucher) says MT
-			text = gsl._txn_text(ctx, move) if move is not None and move.txn else _flow_text(ctx, text)
 		if not text:
 			return None
 		return pt(x, text, size=glpd._fit(text, S.amount_w, 8.0, bold), bold=bold, align="r", colour=colour or S.ink)
@@ -544,6 +534,8 @@ def _std_pages(ctx, sections, info):
 		text = _("value {0}").format(_fmt_npr(b.value) or "0.00")
 		if b.rate:
 			text += _(" @ {0} / {1}").format(_fmt_npr(gsl._r(ctx, b.rate)), ctx.unit)
+		if b.qty < -gsl.EPS:
+			text += _(" (provisional)")
 		return text
 
 	def item_band(cont=False):
@@ -587,19 +579,11 @@ def _std_pages(ctx, sections, info):
 			"rule_bottom": (S.accent, 0.9) if final else None,
 		}
 
-	def cylinders(move):
-		parts = []
-		for key, count in sorted(move.cylinders.items(), key=lambda kv: ctx.sizes.get(kv[0], ("", 0))[1]):
-			shown = _fmt_qty(count, 3 if key in ("bulk", "loose") else 0)
-			if shown:
-				parts.append("{0} × {1}".format(ctx.sizes.get(key, (key, 0))[0], shown))
-		return ", ".join(parts)
-
 	def movement_lines(move, running):
 		english, _nepali = gsl.CATEGORIES[move.category]
 		detail = [english]
-		if ctx.show_cylinders and set(move.cylinders) - {"bulk", "loose"} and not (ctx.txn_uom and move.txn):
-			detail.append(cylinders(move))
+		if ctx.show_cylinders and gsl.voucher_qty_text(ctx, move):
+			detail.append(gsl.voucher_qty_text(ctx, move))
 		if ctx.show_value and abs(move.value) >= 0.005:
 			detail.append("{0} {1}".format(_("value") if move.qty > 0 else _("cost"), _fmt_npr(abs(move.value))))
 		facts = []
@@ -630,7 +614,7 @@ def _std_pages(ctx, sections, info):
 				line_runs += runs(
 					pt(S.date, gsl._miti(move.posting_date).replace("-", "/"), size=8.0, colour=S.ink),
 					pt(S.voucher, voucher, size=glpd._fit(voucher, S.voucher_w, 8.0), colour=S.ink),
-					amt(move.qty, S.debit, move=move) if move.qty > 0 else amt(-move.qty, S.credit, move=move),
+					amt(move.qty, S.debit) if move.qty > 0 else amt(-move.qty, S.credit),
 					bal(move.balance_qty) if running else None,
 				)
 			elif index == 1:
@@ -657,7 +641,7 @@ def _std_pages(ctx, sections, info):
 		bands = ([item_band()] if index == 0 else []) + ([sub_band(block)] if block.sub else [])
 		context = [item_band(True)] + ([sub_band(block, True)] if block.sub else [])
 		head = list(bands)
-		if block.running:
+		if block.running and not ctx.row_filtered:
 			head.append(balance_line(_("Opening balance"), block.opening, info.as_at_open))
 		in_kg = out_kg = 0.0
 		brought = block.opening.qty if block.running else None
@@ -678,8 +662,10 @@ def _std_pages(ctx, sections, info):
 			counts[move.category] += 1
 		if not block.moves:
 			units.append({"lines": head, "head": True})
-		tail = [total_line(in_kg, out_kg, final=not block.running)]
-		if block.running:
+		tail = [total_line(in_kg, out_kg, final=not block.running or ctx.row_filtered)]
+		if block.running and not ctx.row_filtered:
+			if ctx.show_value and abs(block.repriced) >= gsl.VALUE_EPS:
+				tail.append({"h": 13.0, "runs": labelled(_("Stock repriced"), _("value {0}").format(_fmt_npr(block.repriced)), bold=False)})
 			tail.append(balance_line(_("Closing balance"), block.closing, info.as_at_close, closing=True))
 		units.append({"lines": tail, "ctx": context, "bf": brought, "head": False})
 		grand_in += in_kg
@@ -687,7 +673,7 @@ def _std_pages(ctx, sections, info):
 
 	if not blocks:
 		units.append({"lines": [item_band()], "head": True})
-	if ctx.group_by not in gsl.RUNNING_GROUPS or len(blocks) != 1:
+	if not ctx.row_filtered and (ctx.group_by not in gsl.RUNNING_GROUPS or len(blocks) != 1):
 		units.append(
 			{
 				"lines": [
@@ -701,13 +687,15 @@ def _std_pages(ctx, sections, info):
 		)
 
 	# the summary that closes the document
-	width = (S.right - S.left) / 4.0
 	boxes = [
-		(_("Opening"), bal(opening.qty)["text"]),
 		(_("Received"), qty_text(grand_in) or "0"),
 		(_("Issued"), qty_text(grand_out) or "0"),
-		(_("Closing"), bal(closing.qty)["text"]),
 	]
+	if ctx.row_filtered:
+		boxes.append((_("Net"), bal(grand_in - grand_out)["text"]))
+	else:
+		boxes = [(_("Opening"), bal(opening.qty)["text"])] + boxes + [(_("Closing"), bal(closing.qty)["text"])]
+	width = (S.right - S.left) / len(boxes)
 	labels, values = [], []
 	for column, (label, text) in enumerate(boxes):
 		x = S.left + column * width + 8.0
@@ -725,7 +713,8 @@ def _std_pages(ctx, sections, info):
 	if counts["sale_return"] or counts["purchase_return"]:
 		facts.append(counted(counts["sale_return"] + counts["purchase_return"], _("return"), _("returns")))
 	if ctx.show_value:
-		facts.append(_("closing value {0}").format(_fmt_npr(closing.value) or "0.00"))
+		label = _("net value {0}") if ctx.row_filtered else _("closing value {0}")
+		facts.append(label.format(_fmt_npr(closing.value) or "0.00"))
 	units.append(
 		{
 			"lines": [
@@ -762,17 +751,99 @@ def _std_pages(ctx, sections, info):
 	return pages
 
 
+# ---------------------------------------------------------------------------
+# Every other view -- the table on screen, A4 landscape
+# ---------------------------------------------------------------------------
+
+TABLE_CSS = """
+@page { size: A4 landscape; margin: 10mm 9mm 12mm; }
+body { font-family: "Noto Sans", "Noto Sans Devanagari", "Mangal", Arial, sans-serif; font-size: 8pt; color: #111827; margin: 0; }
+h1 { font-size: 13pt; margin: 0; } h2 { font-size: 10pt; margin: 1mm 0 0; font-weight: 600; }
+.meta { color: #4b5563; font-size: 7.5pt; margin: 1.5mm 0 3mm; }
+table { border-collapse: collapse; width: 100%; }
+thead { display: table-header-group; } tr { page-break-inside: avoid; }
+th { background: #eef2f7; border-bottom: 1pt solid #1f2937; padding: 1.2mm 1.4mm; text-align: left; font-size: 7.5pt; }
+td { border-bottom: .4pt solid #d1d5db; padding: 1mm 1.4mm; vertical-align: top; }
+.num { text-align: right; white-space: nowrap; } .keep { white-space: nowrap; } .neg { color: #b91c1c; }
+tr.bold td { font-weight: 700; } tr.total td { border-top: .8pt solid #1f2937; }
+tr.note td { color: #4b5563; font-style: italic; }
+"""
+
+
+# an empty side of a movement is blank, not a 0.0000 that reads as a figure
+BLANK_ZERO = ("in_qty", "in_rate", "in_value", "out_qty", "out_rate", "out_value", "diff")
+
+
+def table_html(ctx, sections, filters):
+	"""The view's own columns and rows; a wide view is printed smaller, never cut."""
+	from avinashgroup_app.avinash_group_app.report.custom_ledger.custom_ledger import _fmt_npr
+
+	columns, data = gsl.table(ctx, sections)
+	esc = frappe.utils.escape_html
+	info = _std_info(ctx, filters)
+
+	def cell(col, row):
+		value = row.get(col["fieldname"])
+		kind = col["fieldtype"]
+		if col["fieldname"] == "voucher_no":
+			value = row.get("voucher_number") or ""  # the number, without its link
+		if kind in ("Float", "Currency", "Int", "Percent"):
+			if value in (None, "") or (not value and col["fieldname"] in BLANK_ZERO):
+				return '<td class="num"></td>'
+			if kind == "Currency":
+				text = _fmt_npr(value) or "0.00"
+			elif kind == "Int":
+				text = _fmt_qty(value, 0) or "0"
+			else:
+				digits = 2 if kind == "Percent" else col.get("precision", 3)
+				text = _fmt_qty(value, digits) or "{0:.{1}f}".format(0, digits)
+			return '<td class="num{0}">{1}</td>'.format(" neg" if flt(value) < 0 else "", esc(text))
+		css = ' class="keep"' if col["fieldname"] in ("miti", "ad_date", "period", "voucher_no", "last_miti", "first_miti") else ""
+		return "<td{0}>{1}</td>".format(css, esc(str(value if value is not None else "")))
+
+	body = []
+	for row in data:
+		if row.get("_spacer"):
+			continue
+		classes = [c for c, on in (("bold", row.get("bold")), ("total", row.get("is_total")), ("note", row.get("_note"))) if on]
+		if row.get("is_heading") or row.get("_note"):
+			first = columns[0]["fieldname"]
+			text = row.get(first) or row.get("particulars") or row.get("period") or ""
+			body.append('<tr class="{0}"><td colspan="{1}">{2}</td></tr>'.format(" ".join(classes), len(columns), esc(text)))
+			continue
+		body.append('<tr class="{0}">{1}</tr>'.format(" ".join(classes), "".join(cell(c, row) for c in columns)))
+
+	heads = "".join(
+		'<th class="{0}">{1}</th>'.format("num" if c["fieldtype"] in ("Float", "Currency", "Int", "Percent") else "", esc(c["label"]))
+		for c in columns
+	)
+	title = ctx.view if len(gsl.GROUPS_BY_VIEW[ctx.view]) == 1 else "{0} · {1}".format(ctx.view, _(ctx.group_by))
+	chosen = "   ·   ".join("{0}: {1}".format(label, value) for pairs in info.filters for label, value in pairs)
+	if ctx.row_filtered:
+		note = info.note
+	else:
+		note = _("Values are at the moving-average cost of the pooled stock.") if ctx.show_value else ""
+	size = 8.0 if len(columns) <= 12 else max(5.5, 8.0 * 12 / len(columns))
+	return (
+		'<!doctype html><html><head><meta charset="utf-8"><style>{css} table {{ font-size: {size:.1f}pt; }} th {{ font-size: {size:.1f}pt; }}</style></head><body>'
+		"<h1>{company}</h1><h2>{report} — {title}</h2><div class='meta'>{period}<br>{chosen}<br>{note} {printed}</div>"
+		"<table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></body></html>"
+	).format(
+		css=TABLE_CSS, size=size, company=esc(ctx.company), report=_("Gas Stock Ledger"), title=esc(title),
+		period=esc(info.period), chosen=esc(chosen), note=esc(note), printed=esc(info.printed), heads=heads, body="".join(body),
+	)
+
+
 STYLES = ("standard", "legacy")
 
 
 def build_html(filters, style="standard"):
-	"""The print as HTML, and the context it was built from (tests read both)."""
+	"""(HTML, ctx, pages or None) -- the view on screen: the Ledger as placed pages,
+	any other view as a landscape table."""
 	filters = frappe._dict(json.loads(filters) if isinstance(filters, str) else filters or {})
-	# The print is the Detail ledger whatever view is on screen.
-	filters.view = gsl.VIEW_DETAIL
-	ctx = gsl._context(filters)
-	sections = gsl._build_sections(ctx)
-	gsl._enrich(ctx, sections)
+	ctx, sections = gsl.prepare(filters)
+	if ctx.view != gsl.VIEW_LEDGER:
+		return table_html(ctx, sections, filters), ctx, None
 
 	if style == "legacy":
 		pages = _pages(ctx, sections)
@@ -812,8 +883,8 @@ def build_html(filters, style="standard"):
 
 @frappe.whitelist()
 def download_pdf(filters, style="standard"):
-	"""The Gas Stock Ledger as a PDF, A4 portrait: "standard" (for reading) or
-	"legacy" (the old Posting Detail page)."""
+	"""The view on screen as a PDF. The Ledger prints "standard" (for reading) or
+	"legacy" (the old Posting Detail page); `style` means nothing to other views."""
 	from frappe.utils.pdf import get_pdf
 
 	from avinashgroup_app.custom_code.printing.chrome_pdf import render as chrome_render
@@ -832,7 +903,7 @@ def download_pdf(filters, style="standard"):
 			html,
 			{
 				"page-size": "A4",
-				"orientation": "Portrait",
+				"orientation": "Portrait" if ctx.view == gsl.VIEW_LEDGER else "Landscape",
 				"margin-top": "0mm",
 				"margin-bottom": "0mm",
 				"margin-left": "0mm",

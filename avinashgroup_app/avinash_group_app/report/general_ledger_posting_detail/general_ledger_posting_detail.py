@@ -670,6 +670,67 @@ def _company_suffix(company):
 	return " - {0}".format(frappe.get_cached_value("Company", company, "abbr")) if company else ""
 
 
+RECEIPT_UNBILLED = "Stock Received but Not Billed"
+
+
+def _receipt_descriptions(postings):
+	"""Per LP Gas Purchase Receipt in view: what its postings are described as.
+
+	A receipt's legs carry no party, so without this they read their contra
+	account -- the stock leg "Stock Received But Not Billed", the COGS and SRBNB
+	legs "Gas Purchase / Stock". For an LP Gas receipt every leg instead says
+	where the gas stands: "Stock Received but Not Billed" until a Purchase
+	Invoice is made against it, then the supplier who billed it (Nepal Oil
+	Corporation, mostly). Billed is the current state, not as of To Date.
+
+	LP Gas is matched by the Item Group's name: each company has its own group
+	(NGI-IGR-00006, NGK-IGR-00021, ...), all called "LP Gas". Other receipts are
+	left out and keep the contra-account text.
+	"""
+	receipts = sorted(
+		{p.voucher_no for p in postings if p.voucher_type == "Purchase Receipt" and p.voucher_no}
+	)
+	out = {}
+	for start in range(0, len(receipts), 500):
+		chunk = receipts[start : start + 500]
+		gas = {
+			row.parent
+			for row in frappe.db.sql(
+				"""
+				SELECT DISTINCT i.parent
+				FROM `tabPurchase Receipt Item` i
+				JOIN `tabItem Group` ig ON ig.name = i.item_group
+				WHERE i.parent IN %(names)s AND i.parenttype = 'Purchase Receipt'
+				  AND ig.item_group_name = 'LP Gas'
+				""",
+				{"names": chunk},
+				as_dict=True,
+			)
+		}
+		if not gas:
+			continue
+		for name in gas:
+			out[name] = RECEIPT_UNBILLED
+		billed = set()
+		for row in frappe.db.sql(
+			"""
+			SELECT pii.purchase_receipt AS receipt, pi.supplier, pi.supplier_name
+			FROM `tabPurchase Invoice Item` pii
+			JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+			WHERE pii.purchase_receipt IN %(names)s AND pi.docstatus = 1
+			ORDER BY pi.posting_date, pi.creation
+			""",
+			{"names": sorted(gas)},
+			as_dict=True,
+		):
+			# the first invoice by date names the supplier
+			if row.receipt in billed:
+				continue
+			billed.add(row.receipt)
+			out[row.receipt] = row.supplier_name or row.supplier or RECEIPT_UNBILLED
+	return out
+
+
 def _journal_descriptions(postings):
 	"""Per Journal Entry in view: its JV Type, its cash/bank legs, its cheque.
 
@@ -852,6 +913,7 @@ def _decorate(postings, filters_company=None):
 	numbers = resolve((r.voucher_type, r.voucher_no) for r in postings)
 	journals = _journal_descriptions(postings)
 	payments = _payment_details(postings)
+	receipts = _receipt_descriptions(postings)
 	narrations = _source_narrations(postings)
 	suffix = _company_suffix(filters_company)
 
@@ -921,6 +983,10 @@ def _decorate(postings, filters_company=None):
 		# Every Journal Entry, whatever its JV Type: the JV Type is only what the
 		# description falls back to when the entry touched no cash or bank account.
 		r.description = _journal_description(entry, r.account, suffix) if entry else ""
+		# An LP Gas Purchase Receipt: unbilled, or who billed it. See
+		# _receipt_descriptions().
+		if r.voucher_type == "Purchase Receipt":
+			r.description = receipts.get(r.voucher_no, "")
 
 		# The Paid To / Receive From sub-line: only where the voucher's own field
 		# says who. Journal Entry keeps it in custom_paid_to, Payment Entry in

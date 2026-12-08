@@ -71,6 +71,8 @@ Sales value basis differs: `custom_total` (Register, Summary) · header `custom_
 | **Avinas Vehicle Expense** | Fuel / R&M / other expense per vehicle | PII + JEA `custom_subtype`; no dates ⇒ all time |
 | **Custom Supplier Quotation Comparison** | One column block per quotation, Quoted vs Ordered | Fork of ERPNext; local `set_default_supplier` has no perm check |
 | **Material In Out Report** | Opening / Received / Delivered / Balance per item+UOM+branch+price list | Reads documents, not SLE; **Balance omits Opening**; full-history opening scans |
+| **Daily Sales and Purchase** | Purchase, sales and balance per day, item and UOM, with amounts; Day Total, Period and Voucher views | reads bills, not SLE; gas weight from the UOM name, not the booked conversion; balance from fiscal-year start or stock count; rules in `docs/daily-sales-and-purchase.md` |
+| **Gas Stock Ledger** | Every LPG movement with running stock in MT; Ledger, Summary, Stock Book and Data Check views | pools the purchase and sales warehouses; values at its own moving average, so it differs from ERPNext and the GL; rules in `docs/gas-stock-ledger.md` |
 | **Inventory Report** | Stock summary + value + performance (turnover, days of cover, movement) + reorder need per company+item or warehouse, from SLE | standard in `docs/inventory-report-standard.md`; Rate = last purchase rate, not SLE valuation |
 | **Stock Balance (With Zero Values)** | ERPNext Stock Balance + zero rows | NULL `custom_company` items dropped |
 | **Materialized Report** | IRD Annexure-7 from `CBMS Bill` | matches both "83.84"/"83/84" FY spellings; Company User Permission scoping |
