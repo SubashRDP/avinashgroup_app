@@ -75,6 +75,8 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 .ag-btn:hover { background: var(--ag-field); border-color: var(--ag-navy-500); }
 .ag-btn.is-primary { background: var(--ag-red-600); border-color: var(--ag-red-600); color: #fff !important; }
 .ag-btn.is-primary:hover { background: var(--ag-red-700); border-color: var(--ag-red-700); }
+/* The one red button on the page: Place Order, above Settings. */
+.ag-order-btn { width: 100%; min-height: 50px; font-size: 15.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
 
 /* Layout */
 .ag-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -243,7 +245,7 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 		{% if primary_links %}
 		<div class="ag-actions">
 			{% for link in primary_links %}
-			<a class="ag-btn{{ ' is-primary' if loop.first else '' }}" href="{{ link.route }}">
+			<a class="ag-btn" href="{{ link.route }}">
 				<svg class="ag-icon"><use href="#ag-i-{{ link.icon }}"></use></svg>
 				<span>{{ _(link.title) }}</span>
 			</a>
@@ -281,19 +283,26 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 
 				<div class="ag-stats" id="ag-stats" hidden>
 					<a class="ag-stat" id="ag-stat-1" href="/customer_statement">
-						<span class="ag-stat-label">{{ _("Outstanding") }}</span><span class="ag-stat-value">—</span>
+						<span class="ag-stat-label">{{ _("Outstanding balance") }}</span><span class="ag-stat-value">—</span>
 					</a>
 					<a class="ag-stat" id="ag-stat-2" href="/invoices">
-						<span class="ag-stat-label">{{ _("Unpaid") }}</span><span class="ag-stat-value">—</span>
+						<span class="ag-stat-label">{{ _("Unpaid bills") }}</span><span class="ag-stat-value">—</span>
 					</a>
 					<a class="ag-stat" id="ag-stat-3" href="/customer_statement">
-						<span class="ag-stat-label">{{ _("Available") }}</span><span class="ag-stat-value">—</span>
+						<span class="ag-stat-label">{{ _("Available credit limit") }}</span><span class="ag-stat-value">—</span>
 					</a>
 				</div>
 				<div class="ag-meter" id="ag-meter" hidden><span id="ag-meter-fill"></span></div>
 				<p class="ag-alert" id="ag-alert" hidden></p>
 				<p class="ag-note" id="ag-note" hidden></p>
 			</section>
+
+			{% if place_order_link %}
+			<a class="ag-btn is-primary ag-order-btn" href="{{ place_order_link.route }}">
+				<svg class="ag-icon"><use href="#ag-i-cart"></use></svg>
+				<span>{{ _("Place Order") }}</span>
+			</a>
+			{% endif %}
 
 			<section class="ag-board" aria-labelledby="ag-settings-title">
 				<h2 class="ag-section" id="ag-settings-title">{{ _("Settings") }}</h2>
@@ -498,7 +507,7 @@ class AgMyAccount {
 		this.render_pill($("#ag-bar-pill"), snap);
 		this.render_alert(snap);
 		$("#ag-bar").toggleClass("is-alarm", over);
-		$("#ag-bar-value").text(this.money(snap.outstanding, snap));
+		$("#ag-bar-value").text(this.signed_balance(snap));
 	}
 
 	money(value, snap) {
@@ -506,6 +515,18 @@ class AgMyAccount {
 		const symbol = (this.ctx.symbols || {})[code] || code;
 		const text = format_number(Math.abs(Number(value) || 0), this.ctx.number_format, 2);
 		return (Number(value) < 0 ? "-" : "") + (symbol ? symbol + " " : "") + text;
+	}
+
+	// The customer owes money: the balance shows with "-" and in red.
+	owes(snap) {
+		return (Number(snap.balance ?? snap.outstanding) || 0) >= 0.005;
+	}
+
+	// "-" when the customer owes (debit), "+" when they hold credit, no sign at zero.
+	signed_balance(snap) {
+		const balance = Number(snap.balance ?? snap.outstanding) || 0;
+		if (Math.abs(balance) < 0.005) return this.money(0, snap);
+		return (balance > 0 ? "-" : "+") + this.money(Math.abs(balance), snap);
 	}
 
 	stat(slot, value, label, alarm) {
@@ -516,14 +537,14 @@ class AgMyAccount {
 
 	render_stats(snap, over) {
 		$("#ag-stats").prop("hidden", false);
-		this.stat(1, this.money(snap.outstanding, snap), __("Outstanding"), over && Number(snap.outstanding) > 0);
-		this.stat(2, String(Number(snap.unpaid_count) || 0), __("Unpaid"), !!snap.count_exceeded);
+		this.stat(1, this.signed_balance(snap), __("Outstanding balance"), this.owes(snap));
+		this.stat(2, String(Number(snap.unpaid_count) || 0), __("Unpaid bills"), !!snap.count_exceeded);
 
 		if (snap.advance_only) {
 			this.stat(3, this.money(snap.leftover_advance, snap), __("Advance held"), false);
 		} else if (Number(snap.amount_limit)) {
 			const left = Number(snap.remaining);
-			this.stat(3, this.money(Math.abs(left), snap), left < 0 ? __("Over limit") : __("Available"), left < 0);
+			this.stat(3, this.money(Math.abs(left), snap), left < 0 ? __("Over limit") : __("Available credit limit"), left < 0);
 		} else {
 			this.stat(3, "—", __("No limit"), false);
 		}

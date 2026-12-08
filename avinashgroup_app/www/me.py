@@ -389,6 +389,14 @@ def get_context(context):
 		"Website Settings", "show_account_deletion_link"
 	)
 
-	context.primary_links, context.more_links = _split_links(_quick_links())
+	links = _quick_links()
+	# Place Order has its own red button above Settings, so it is kept out of
+	# the buttons at the top.
+	context.place_order_link = next(
+		(link for link in links if link["route"].rstrip("/") == "/place_order"), None
+	)
+	if context.place_order_link:
+		links.remove(context.place_order_link)
+	context.primary_links, context.more_links = _split_links(links)
 
 	context.show_sidebar = True

@@ -301,6 +301,9 @@ def get_credit_snapshot(customer):
 	outstanding = max(0.0, flt(position.get("exposure")))
 	return {
 		"outstanding": outstanding,
+		# Net position: positive = the customer owes, negative = advance left
+		# over. /me prints it signed; Place Order does not read it.
+		"balance": flt(position.get("exposure")),
 		"amount_limit": amount_limit,
 		"advance_only": 1 if advance_only else 0,
 		"remaining": (amount_limit - flt(position.get("exposure"))) if amount_limit and not advance_only else None,

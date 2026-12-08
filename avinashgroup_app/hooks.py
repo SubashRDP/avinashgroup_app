@@ -772,6 +772,10 @@ before_job = [
 # headless Chrome instead; all other print formats are unaffected.
 pdf_generator = ["avinashgroup_app.custom_code.printing.chrome_pdf.render"]
 
+# DRAFT watermark on printed drafts (not Sales Invoice) —
+# see custom_code/printing/draft_mark.py.
+pdf_body_html = "avinashgroup_app.custom_code.printing.draft_mark.pdf_body_html"
+
 # Re-pins pdf_generator="chrome" on the NGI formats after every migrate, since
 # re-importing a standard print format resets the field to its default.
 after_migrate = [

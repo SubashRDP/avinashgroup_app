@@ -1256,7 +1256,7 @@ class PlaceOrder {
 					<input type="text" class="form-control po-item-code" data-idx="${idx}"
 						value="${defaultItemName}" readonly tabindex="-1" title="${defaultItemName}">
 				</td>
-				<td class="po-num" data-label="Qty"><input type="number" class="form-control po-qty" data-idx="${idx}" value="0" min="0" step="1" placeholder="0"></td>
+				<td class="po-num" data-label="Qty"><input type="number" class="form-control po-qty" data-idx="${idx}" value="" min="0" step="1"></td>
 				<td data-label="Size">
 					<select class="form-control po-uom" data-idx="${idx}" aria-label="Cylinder size">${this.uom_options_html(this.default_size())}</select>
 				</td>
