@@ -29,6 +29,7 @@ STANDARD_MENU = (
 	("/customer_statement", "Customer Statement", "ledger"),
 	("/product_wise_invoice_details", "Product Wise Invoice Details", "box"),
 	("/sales_order_analysis", "Sales Order Analysis", "chart"),
+	("/gas_estimator", "Gas Estimator", "calc"),
 	("/portal_announcement_history", "Notice", "bell"),
 )
 ACCOUNT_ROUTE = "/me"

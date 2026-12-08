@@ -1,0 +1,325 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Gas Estimator") }}{% endblock %}
+{% block header %}{% endblock %}
+{% block breadcrumbs %}{% endblock %}
+
+{% block head_include %}
+{{ super() }}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
+{% endblock %}
+
+{% block style %}
+{{ super() }}
+<style>
+/* Gas Estimator: same colours and fonts as /me. */
+body[data-path="gas_estimator"] {
+	--ag-navy-900: #141F4A; --ag-navy-700: #233A86; --ag-navy-500: #435CA8;
+	--ag-red-600: #D6202A; --ag-red-050: #FDEDEE; --ag-green-700: #17733F;
+	--ag-paper: #EDF0F7; --ag-surface: #FFFFFF; --ag-field: #F5F7FC;
+	--ag-line: #D8DFEE; --ag-line-soft: #E9EDF6; --ag-muted: #56628C;
+	--ag-sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+	--ag-cond: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+	--ag-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+	--ag-shadow: 0 1px 2px rgba(20, 31, 74, .05), 0 18px 38px -28px rgba(20, 31, 74, .45);
+	background: var(--ag-paper);
+}
+body[data-path="gas_estimator"] .page-breadcrumbs,
+body[data-path="gas_estimator"] .page-header-wrapper { display: none; }
+body[data-path="gas_estimator"] .page_content { padding-top: 0 !important; margin-top: 0 !important; }
+
+.ag-gc { max-width: 880px; padding: 0 0 40px; font-family: var(--ag-sans); color: var(--ag-navy-900); }
+.ag-gc *, .ag-gc *::before, .ag-gc *::after { box-sizing: border-box; }
+
+.ag-gc-top { position: relative; padding: 14px 0 16px; margin-bottom: 18px; border-bottom: 1px solid var(--ag-line); }
+.ag-gc-top::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 96px; height: 3px; background: var(--ag-red-600); }
+.ag-gc-eyebrow { margin: 0 0 2px; font-family: var(--ag-cond); font-size: 12px; font-weight: 600;
+	letter-spacing: .16em; text-transform: uppercase; color: var(--ag-navy-500); }
+.ag-gc-title { margin: 0; font-size: clamp(26px, 3.4vw, 34px); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+
+.ag-gc-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.ag-gc-chip { min-height: 38px; padding: 6px 14px; border: 1px solid var(--ag-line); border-radius: 999px;
+	background: var(--ag-surface); color: var(--ag-navy-700); font: 600 14px var(--ag-sans); cursor: pointer; }
+.ag-gc-chip[aria-pressed="true"] { background: var(--ag-navy-700); border-color: var(--ag-navy-700); color: #fff; }
+
+.ag-gc-card { background: var(--ag-surface); border: 1px solid var(--ag-line); border-radius: 14px;
+	box-shadow: var(--ag-shadow); padding: 18px 20px; margin-bottom: 16px; }
+.ag-gc-label { font-family: var(--ag-cond); font-size: 12.5px; font-weight: 600; letter-spacing: .1em;
+	text-transform: uppercase; color: var(--ag-muted); }
+.ag-gc-big { margin-top: 4px; font-family: var(--ag-mono); font-size: clamp(26px, 4vw, 34px); font-weight: 600; }
+.ag-gc-big.is-neg { color: var(--ag-red-600); }
+.ag-gc-sub { margin-top: 6px; font-size: 13.5px; color: var(--ag-muted); }
+.ag-gc-note { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--ag-red-050);
+	color: var(--ag-red-600); font-size: 14px; font-weight: 600; }
+
+.ag-gc-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ag-gc-table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 14.5px; }
+.ag-gc-table th { padding: 8px 6px; border-bottom: 1px solid var(--ag-line); text-align: right;
+	font-family: var(--ag-cond); font-size: 12.5px; font-weight: 600; letter-spacing: .06em;
+	text-transform: uppercase; color: var(--ag-muted); white-space: nowrap; }
+.ag-gc-table td { padding: 8px 6px; border-bottom: 1px solid var(--ag-line-soft); text-align: right;
+	font-family: var(--ag-mono); white-space: nowrap; vertical-align: middle; }
+.ag-gc-table .ag-gc-left { text-align: left; }
+.ag-gc-no { width: 34px; color: var(--ag-muted); font-family: var(--ag-sans) !important; }
+.ag-gc-in { width: 100%; min-height: 38px; padding: 4px 8px; border: 1px solid var(--ag-line); border-radius: 8px;
+	background: var(--ag-field); color: var(--ag-navy-900); font: 600 14.5px var(--ag-sans); }
+.ag-gc-in:focus { outline: 3px solid var(--ag-navy-500); outline-offset: 1px; }
+.ag-gc-item { min-width: 150px; }
+.ag-gc-uom { min-width: 100px; }
+.ag-gc-rate-sub { display: block; font-size: 11.5px; color: var(--ag-muted); }
+.ag-gc-max { font-weight: 600; font-size: 16px; color: var(--ag-green-700); }
+.ag-gc-max.is-zero { color: var(--ag-muted); }
+.ag-gc-del { width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px; background: none;
+	color: var(--ag-muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.ag-gc-del:hover { border-color: var(--ag-line); color: var(--ag-red-600); }
+.ag-gc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ag-gc-calc { min-height: 40px; padding: 6px 22px; border: 1px solid var(--ag-red-600); border-radius: 9px;
+	background: var(--ag-red-600); color: #fff; font: 700 14.5px var(--ag-sans); letter-spacing: .03em; cursor: pointer; }
+.ag-gc-calc:hover { background: #AE1720; border-color: #AE1720; }
+.ag-gc-add { margin-top: 12px; min-height: 40px; padding: 6px 14px; border: 1px dashed var(--ag-navy-500); border-radius: 9px;
+	background: var(--ag-surface); color: var(--ag-navy-700); font: 600 14px var(--ag-sans); cursor: pointer; }
+.ag-gc-add:hover { background: var(--ag-field); }
+
+.ag-gc-empty { padding: 18px 0; color: var(--ag-muted); }
+.ag-gc-hint { margin-top: 10px; font-size: 13px; color: var(--ag-muted); }
+
+</style>
+{% endblock %}
+
+{% block page_content %}
+<div class="ag-gc">
+	<header class="ag-gc-top">
+		<p class="ag-gc-eyebrow">{{ _("How many cylinders your available credit can buy today") }}</p>
+		<h1 class="ag-gc-title">{{ _("Gas Estimator") }}</h1>
+	</header>
+
+	{% if not customers %}
+		<div class="ag-gc-card"><div class="ag-gc-empty">{{ _("This page is for customer accounts only.") }}</div></div>
+	{% else %}
+		{% if customers | length > 1 %}
+		<div class="ag-gc-chips" id="ag-gc-chips" role="group" aria-label="{{ _('Account') | e }}">
+			{% for c in customers %}
+			<button type="button" class="ag-gc-chip" data-customer="{{ c.name | e }}" aria-pressed="false">{{ c.label }}</button>
+			{% endfor %}
+		</div>
+		{% endif %}
+
+		<section class="ag-gc-card">
+			<div class="ag-gc-label">{{ _("Available credit limit") }}</div>
+			<div class="ag-gc-big" id="ag-gc-available">—</div>
+			<div class="ag-gc-sub" id="ag-gc-sub"></div>
+			<div class="ag-gc-note" id="ag-gc-note" hidden></div>
+		</section>
+
+		<section class="ag-gc-card" id="ag-gc-rows-card">
+			<div class="ag-gc-head">
+				<div class="ag-gc-label">{{ _("Items") }}</div>
+				<button type="button" class="ag-gc-calc" id="ag-gc-calc" hidden>{{ _("Calculate") }}</button>
+			</div>
+			<div id="ag-gc-rows"><div class="ag-gc-empty">{{ _("Loading...") }}</div></div>
+			<div id="ag-gc-after" hidden>
+				<button type="button" class="ag-gc-add" id="ag-gc-add">+ {{ _("Add Row") }}</button>
+				<div class="ag-gc-hint">{{ _("Pick the item and UOM, then press Calculate. Gas Purchase Quantity = available credit ÷ rate incl. VAT. Add rows to compare sizes.") }}</div>
+			</div>
+		</section>
+	{% endif %}
+</div>
+{% endblock %}
+
+{% block script %}
+{{ super() }}
+<script>
+window.ag_ge_ctx = {
+	customers: {{ customers | tojson }},
+	number_format: {{ number_format | tojson }}
+};
+
+frappe.ready(function () {
+	new AgGasEstimator();
+});
+
+class AgGasEstimator {
+	constructor() {
+		this.ctx = window.ag_ge_ctx;
+		this.request = 0;
+		this.data = null;
+		this.rows = [];
+		if (!(this.ctx.customers || []).length) return;
+
+		const me = this;
+		$("#ag-gc-chips").on("click", ".ag-gc-chip", function () {
+			me.select(this.getAttribute("data-customer"));
+		});
+		const $rows = $("#ag-gc-rows");
+		$rows.on("change", ".ag-gc-item", function () {
+			const row = me.rows[Number($(this).closest("tr").attr("data-i"))];
+			row.item_code = this.value;
+			row.uom = me.item(row.item_code).default_uom;
+			me.render_rows();
+		});
+		$rows.on("change", ".ag-gc-uom", function () {
+			me.rows[Number($(this).closest("tr").attr("data-i"))].uom = this.value;
+			me.show_rates();
+			me.clear_results();
+		});
+		$rows.on("click", ".ag-gc-del", function () {
+			me.rows.splice(Number($(this).closest("tr").attr("data-i")), 1);
+			if (!me.rows.length) me.rows.push(me.new_row());
+			me.render_rows();
+		});
+		$("#ag-gc-calc").on("click", () => this.calculate());
+		$("#ag-gc-add").on("click", () => {
+			this.rows.push(this.new_row());
+			this.render_rows();
+			$("#ag-gc-rows tr[data-i]").last().find(".ag-gc-uom").trigger("focus");
+		});
+		this.select(this.ctx.customers[0].name);
+	}
+
+	money(value) {
+		const n = Number(value) || 0;
+		return (n < 0 ? "-" : "") + format_number(Math.abs(n), this.ctx.number_format, 2);
+	}
+
+	esc(text) {
+		return frappe.utils.escape_html(text == null ? "" : String(text));
+	}
+
+	item(item_code) {
+		return (this.data.items || []).find((i) => i.item_code === item_code) || this.data.items[0];
+	}
+
+	size(row) {
+		const item = this.item(row.item_code);
+		return item.sizes.find((s) => s.uom === row.uom) || item.sizes[0];
+	}
+
+	// A new row starts on the first item (LP Gas) and its default UOM (14.2 KG).
+	new_row() {
+		const item = this.data.items[0];
+		return { item_code: item.item_code, uom: item.default_uom };
+	}
+
+	select(customer) {
+		const request = ++this.request;
+		$("#ag-gc-chips .ag-gc-chip").each(function () {
+			this.setAttribute("aria-pressed", this.getAttribute("data-customer") === customer ? "true" : "false");
+		});
+		$("#ag-gc-available").text("—").removeClass("is-neg");
+		$("#ag-gc-sub").text("");
+		$("#ag-gc-note").prop("hidden", true);
+		$("#ag-gc-after, #ag-gc-calc").prop("hidden", true);
+		$("#ag-gc-rows").html(`<div class="ag-gc-empty">${__("Loading...")}</div>`);
+
+		const me = this;
+		const fail = () => {
+			if (request !== me.request) return;
+			$("#ag-gc-rows").html(`<div class="ag-gc-empty">${__("Could not load. Please refresh the page.")}</div>`);
+		};
+		const call = frappe.call({
+			method: "avinashgroup_app.templates.pages.gas_estimator.get_estimate",
+			args: { customer: customer },
+			callback: function (r) {
+				if (request !== me.request) return;
+				if (r.exc || !r.message) return fail();
+				me.paint(r.message);
+			}
+		});
+		if (call && typeof call.fail === "function") call.fail(fail);
+	}
+
+	paint(data) {
+		this.data = data;
+		const currency = data.currency ? data.currency + " " : "";
+
+		if (data.has_limit) {
+			$("#ag-gc-available").text(currency + this.money(data.available)).toggleClass("is-neg", data.available < 0);
+			$("#ag-gc-sub").text(
+				(data.advance_only ? __("Advance amount you have left.") + " " : "")
+				+ __("Prices as of today ({0}), VAT {1}% added.", [frappe.datetime.str_to_user(data.today), data.vat_rate])
+			);
+		}
+		if (data.message) $("#ag-gc-note").text(data.message).prop("hidden", false);
+
+		if (!data.has_limit || !(data.items || []).length) {
+			$("#ag-gc-rows").html(`<div class="ag-gc-empty">${__("Nothing to calculate.")}</div>`);
+			return;
+		}
+
+		this.rows = [this.new_row()];
+		this.render_rows();
+		$("#ag-gc-after, #ag-gc-calc").prop("hidden", false);
+	}
+
+	render_rows() {
+		const items = this.data.items;
+		const body = this.rows.map((row, i) => {
+			const item = this.item(row.item_code);
+			const item_opts = items.map((it) =>
+				`<option value="${this.esc(it.item_code)}" ${it.item_code === item.item_code ? "selected" : ""}>${this.esc(it.item_name)}</option>`
+			).join("");
+			const uom_opts = item.sizes.map((s) =>
+				`<option value="${this.esc(s.uom)}" ${s.uom === row.uom ? "selected" : ""}>${this.esc(s.uom)}</option>`
+			).join("");
+			return `
+				<tr data-i="${i}">
+					<td class="ag-gc-left ag-gc-no">${i + 1}</td>
+					<td class="ag-gc-left"><select class="ag-gc-in ag-gc-item" aria-label="${__("Item")}">${item_opts}</select></td>
+					<td class="ag-gc-left"><select class="ag-gc-in ag-gc-uom" aria-label="${__("UOM")}">${uom_opts}</select></td>
+					<td class="ag-gc-base"></td>
+					<td class="ag-gc-rate"></td>
+					<td><span class="ag-gc-max"></span></td>
+					<td><button type="button" class="ag-gc-del" aria-label="${__("Remove row")}">&times;</button></td>
+				</tr>`;
+		}).join("");
+
+		$("#ag-gc-rows").html(`
+			<div class="ag-gc-scroll">
+				<table class="ag-gc-table">
+					<thead><tr>
+						<th class="ag-gc-left">${__("No.")}</th>
+						<th class="ag-gc-left">${__("Item")}</th>
+						<th class="ag-gc-left">${__("UOM")}</th>
+						<th>${__("Rate")}</th>
+						<th>${__("Rate incl. VAT")}</th>
+						<th>${__("Gas Purchase Quantity")}</th>
+						<th></th>
+					</tr></thead>
+					<tbody>${body}</tbody>
+				</table>
+			</div>`);
+		this.show_rates();
+		this.clear_results();
+	}
+
+	// Today's Item Price rate and the rate with VAT, shown as soon as a UOM is picked.
+	show_rates() {
+		$("#ag-gc-rows tr[data-i]").each((_, tr) => {
+			const size = this.size(this.rows[Number(tr.getAttribute("data-i"))]);
+			$(tr).find(".ag-gc-base").text(this.money(size.rate));
+			$(tr).find(".ag-gc-rate").html(
+				`${this.money(size.rate_with_vat)}<span class="ag-gc-rate-sub">+ ${this.money(size.vat)} ${__("VAT")}</span>`
+			);
+		});
+	}
+
+	// After any change the old figures are wrong, so they are blanked until Calculate.
+	clear_results() {
+		$("#ag-gc-rows .ag-gc-max").text("—").removeClass("is-zero");
+	}
+
+	// Each row on its own: available credit / rate incl. VAT, shown to 2 decimals.
+	calculate() {
+		this.show_rates();
+		const available = Math.max(0, Number(this.data.available) || 0);
+		$("#ag-gc-rows tr[data-i]").each((_, tr) => {
+			const size = this.size(this.rows[Number(tr.getAttribute("data-i"))]);
+			const qty = size.rate_with_vat ? available / size.rate_with_vat : 0;
+			$(tr).find(".ag-gc-max").text(format_number(qty, this.ctx.number_format, 2)).toggleClass("is-zero", !qty);
+		});
+	}
+}
+</script>
+{% endblock %}
