@@ -68,7 +68,6 @@ body[data-path="gas_estimator"] .page_content { padding-top: 0 !important; margi
 .ag-gc-in:focus { outline: 3px solid var(--ag-navy-500); outline-offset: 1px; }
 .ag-gc-item { min-width: 150px; }
 .ag-gc-uom { min-width: 100px; }
-.ag-gc-rate-sub { display: block; font-size: 11.5px; color: var(--ag-muted); }
 .ag-gc-max { font-weight: 600; font-size: 16px; color: var(--ag-green-700); }
 .ag-gc-max.is-zero { color: var(--ag-muted); }
 .ag-gc-del { width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px; background: none;
@@ -299,9 +298,7 @@ class AgGasEstimator {
 		$("#ag-gc-rows tr[data-i]").each((_, tr) => {
 			const size = this.size(this.rows[Number(tr.getAttribute("data-i"))]);
 			$(tr).find(".ag-gc-base").text(this.money(size.rate));
-			$(tr).find(".ag-gc-rate").html(
-				`${this.money(size.rate_with_vat)}<span class="ag-gc-rate-sub">+ ${this.money(size.vat)} ${__("VAT")}</span>`
-			);
+			$(tr).find(".ag-gc-rate").text(this.money(size.rate_with_vat));
 		});
 	}
 
