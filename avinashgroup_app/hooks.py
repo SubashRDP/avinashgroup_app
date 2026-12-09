@@ -800,6 +800,9 @@ override_whitelisted_methods = {
     "frappe.model.workflow.get_transitions": "avinashgroup_app.custom_code.workflow_admin_bypass.get_transitions",
     "frappe.model.workflow.apply_workflow": "avinashgroup_app.custom_code.workflow_admin_bypass.apply_workflow",
     "frappe.client.get_list": "avinashgroup_app.custom_code.fiscal_year_filter.filtered_get_list",
+    # Role Permission Manager: ticking Create/Write also gives the role Read on
+    # the masters the doctype links to. See access/link_read.py.
+    "frappe.core.page.permission_manager.permission_manager.update": "avinashgroup_app.access.link_read.update",
     # Report "Add Column": show a Link field's name instead of its id.
     "frappe.desk.query_report.get_data_for_custom_field": "avinashgroup_app.custom_code.Override.query_report.get_data_for_custom_field",
     # Adds this app's filters to stock ERPNext report scripts (Trial Balance for Party: Customer Group).
@@ -917,6 +920,9 @@ fixtures = [
                     "Journal Entry-letter_of_credit",
                     "Stock Entry-letter_of_credit",
                     "Asset-letter_of_credit",
+                    # Which doctype(s) gave a role this Read rule automatically.
+                    # Written by access/link_read.py.
+                    "Custom DocPerm-custom_auto_read_from",
                 ],
             ]
         },
