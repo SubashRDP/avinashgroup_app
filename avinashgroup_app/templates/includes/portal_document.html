@@ -71,7 +71,8 @@
 			<p class="ol-eyebrow">{{ kind_label }}</p>
 			<h1 class="ol-title dt-title">{{ number | e }}</h1>
 			{% if number != doc.name %}<p class="dt-ref">{{ doc.name | e }}</p>{% endif %}
-			<div class="dt-head-state"><span class="ol-badge is-{{ tone }}">{{ status_label | e }}</span></div>
+			{# An invoice shows no status badge (Overdue, Unpaid, ...); an order keeps it. #}
+			{% if doc.doctype != "Sales Invoice" %}<div class="dt-head-state"><span class="ol-badge is-{{ tone }}">{{ status_label | e }}</span></div>{% endif %}
 		</div>
 		<div class="ol-actions dt-actions page-header-actions-block">
 			{% if show_pay_button %}

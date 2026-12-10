@@ -1328,7 +1328,10 @@ class PlaceOrder {
 			me.update_row_amount(idx);
 			me.recalculate_totals();
 		});
+		// Live: amounts and totals follow each key press, not only when the box loses focus.
 		$(`input.po-qty[data-idx=${idx}]`).on("input", function () {
+			me.update_row_amount(idx);
+			me.recalculate_totals();
 			me.clear_qty_alert_if_resolved();
 		});
 

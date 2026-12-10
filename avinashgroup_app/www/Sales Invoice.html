@@ -54,7 +54,7 @@
 	<section class="ol-board" aria-label="{{ _('Your invoices') }}">
 		{% if rows %}
 		<div class="ol-columns" aria-hidden="true">
-			<span>{{ _("Invoice") }}</span><span>{{ _("Customer") }}</span><span>{{ _("Items") }}</span><span class="is-end">{{ _("Total") }}</span><span>{{ _("Status") }}</span>
+			<span>{{ _("Invoice") }}</span><span>{{ _("Customer") }}</span><span>{{ _("Items") }}</span><span class="is-end">{{ _("Total") }}</span><span></span>
 		</div>
 		<ul class="ol-list" id="il-list">
 			{% for row in rows %}{% include "templates/includes/portal_invoice_row.html" %}{% endfor %}

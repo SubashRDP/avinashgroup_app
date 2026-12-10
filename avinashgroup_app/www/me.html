@@ -118,6 +118,7 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 .ag-stat-label { font-size: 13.5px; color: var(--ag-muted); }
 .ag-stat-value { font-family: var(--ag-mono); font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .ag-stat.is-alarm .ag-stat-value { color: var(--ag-red-600); }
+.ag-stat-sign { margin-right: 2px; font-size: 22px; font-weight: 700; line-height: 1; vertical-align: -2px; }
 .ag-meter { height: 5px; background: var(--ag-line-soft); }
 .ag-meter[hidden] { display: none; }
 .ag-meter span { display: block; height: 100%; width: 0; background: var(--ag-navy-700); transition: width .4s ease; }
@@ -283,13 +284,13 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 
 				<div class="ag-stats" id="ag-stats" hidden>
 					<a class="ag-stat" id="ag-stat-1" href="/customer_statement">
-						<span class="ag-stat-label">{{ _("Outstanding balance") }}</span><span class="ag-stat-value">—</span>
+						<span class="ag-stat-label">{{ _("Outstanding balance (Rs.)") }}</span><span class="ag-stat-value">—</span>
 					</a>
 					<a class="ag-stat" id="ag-stat-2" href="/invoices">
 						<span class="ag-stat-label">{{ _("Unpaid bills") }}</span><span class="ag-stat-value">—</span>
 					</a>
 					<a class="ag-stat" id="ag-stat-3" href="/customer_statement">
-						<span class="ag-stat-label">{{ _("Available credit limit") }}</span><span class="ag-stat-value">—</span>
+						<span class="ag-stat-label">{{ _("Available credit limit (Rs.)") }}</span><span class="ag-stat-value">—</span>
 					</a>
 				</div>
 				<div class="ag-meter" id="ag-meter" hidden><span id="ag-meter-fill"></span></div>
@@ -510,9 +511,10 @@ class AgMyAccount {
 		$("#ag-bar-value").text(this.signed_balance(snap));
 	}
 
-	money(value, snap) {
+	// no_symbol: leave out the currency symbol, for a row whose label already says "Rs.".
+	money(value, snap, no_symbol) {
 		const code = (snap && snap.currency) || "";
-		const symbol = (this.ctx.symbols || {})[code] || code;
+		const symbol = no_symbol ? "" : (this.ctx.symbols || {})[code] || code;
 		const text = format_number(Math.abs(Number(value) || 0), this.ctx.number_format, 2);
 		return (Number(value) < 0 ? "-" : "") + (symbol ? symbol + " " : "") + text;
 	}
@@ -523,28 +525,36 @@ class AgMyAccount {
 	}
 
 	// "-" when the customer owes (debit), "+" when they hold credit, no sign at zero.
-	signed_balance(snap) {
+	balance_sign(snap) {
 		const balance = Number(snap.balance ?? snap.outstanding) || 0;
-		if (Math.abs(balance) < 0.005) return this.money(0, snap);
-		return (balance > 0 ? "-" : "+") + this.money(Math.abs(balance), snap);
+		if (Math.abs(balance) < 0.005) return "";
+		return balance > 0 ? "-" : "+";
 	}
 
-	stat(slot, value, label, alarm) {
+	signed_balance(snap) {
+		const balance = Number(snap.balance ?? snap.outstanding) || 0;
+		return this.balance_sign(snap) + this.money(Math.abs(balance), snap);
+	}
+
+	// sign: "+" or "-" shown in its own, larger span before the value.
+	stat(slot, value, label, alarm, sign) {
 		const $s = $("#ag-stat-" + slot).toggleClass("is-alarm", !!alarm);
-		$s.find(".ag-stat-value").text(value);
+		const $v = $s.find(".ag-stat-value").text(value);
+		if (sign) $v.prepend($("<span class=\"ag-stat-sign\"></span>").text(sign));
 		$s.find(".ag-stat-label").text(label);
 	}
 
 	render_stats(snap, over) {
 		$("#ag-stats").prop("hidden", false);
-		this.stat(1, this.signed_balance(snap), __("Outstanding balance"), this.owes(snap));
+		const balance = Number(snap.balance ?? snap.outstanding) || 0;
+		this.stat(1, this.money(Math.abs(balance), snap, true), __("Outstanding balance (Rs.)"), this.owes(snap), this.balance_sign(snap));
 		this.stat(2, String(Number(snap.unpaid_count) || 0), __("Unpaid bills"), !!snap.count_exceeded);
 
 		if (snap.advance_only) {
 			this.stat(3, this.money(snap.leftover_advance, snap), __("Advance held"), false);
 		} else if (Number(snap.amount_limit)) {
 			const left = Number(snap.remaining);
-			this.stat(3, this.money(Math.abs(left), snap), left < 0 ? __("Over limit") : __("Available credit limit"), left < 0);
+			this.stat(3, this.money(Math.abs(left), snap, true), left < 0 ? __("Over limit (Rs.)") : __("Available credit limit (Rs.)"), left < 0);
 		} else {
 			this.stat(3, "—", __("No limit"), false);
 		}

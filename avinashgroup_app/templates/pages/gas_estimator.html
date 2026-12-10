@@ -81,6 +81,15 @@ body[data-path="gas_estimator"] .page_content { padding-top: 0 !important; margi
 	background: var(--ag-surface); color: var(--ag-navy-700); font: 600 14px var(--ag-sans); cursor: pointer; }
 .ag-gc-add:hover { background: var(--ag-field); }
 
+/* Results under the table: "15.03 14.2 KG" per row, readable on a phone without scrolling the table. */
+.ag-gc-results { margin: 12px 0 0; padding: 0; list-style: none; }
+.ag-gc-result { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; margin-bottom: 6px;
+	border: 1px solid var(--ag-line); border-radius: 9px; background: var(--ag-field); }
+.ag-gc-result-no { min-width: 18px; color: var(--ag-muted); font-size: 13px; }
+.ag-gc-result-qty { font-family: var(--ag-mono); font-size: 20px; font-weight: 600; color: var(--ag-green-700); }
+.ag-gc-result-qty.is-zero { color: var(--ag-muted); }
+.ag-gc-result-uom { font-family: var(--ag-mono); font-size: 16px; font-weight: 600; color: var(--ag-red-600); }
+
 .ag-gc-empty { padding: 18px 0; color: var(--ag-muted); }
 .ag-gc-hint { margin-top: 10px; font-size: 13px; color: var(--ag-muted); }
 
@@ -120,6 +129,7 @@ body[data-path="gas_estimator"] .page_content { padding-top: 0 !important; margi
 			<div id="ag-gc-rows"><div class="ag-gc-empty">{{ _("Loading...") }}</div></div>
 			<div id="ag-gc-after" hidden>
 				<button type="button" class="ag-gc-add" id="ag-gc-add">+ {{ _("Add Row") }}</button>
+				<ul class="ag-gc-results" id="ag-gc-results" hidden></ul>
 				<div class="ag-gc-hint">{{ _("Pick the item and UOM, then press Calculate. Gas Purchase Quantity = available credit ÷ rate incl. VAT. Add rows to compare sizes.") }}</div>
 			</div>
 		</section>
@@ -305,17 +315,30 @@ class AgGasEstimator {
 	// After any change the old figures are wrong, so they are blanked until Calculate.
 	clear_results() {
 		$("#ag-gc-rows .ag-gc-max").text("—").removeClass("is-zero");
+		$("#ag-gc-results").empty().prop("hidden", true);
 	}
 
 	// Each row on its own: available credit / rate incl. VAT, shown to 2 decimals.
 	calculate() {
 		this.show_rates();
 		const available = Math.max(0, Number(this.data.available) || 0);
+		const results = [];
 		$("#ag-gc-rows tr[data-i]").each((_, tr) => {
-			const size = this.size(this.rows[Number(tr.getAttribute("data-i"))]);
+			const i = Number(tr.getAttribute("data-i"));
+			const row = this.rows[i];
+			const size = this.size(row);
 			const qty = size.rate_with_vat ? available / size.rate_with_vat : 0;
-			$(tr).find(".ag-gc-max").text(format_number(qty, this.ctx.number_format, 2)).toggleClass("is-zero", !qty);
+			const qty_text = format_number(qty, this.ctx.number_format, 2);
+			$(tr).find(".ag-gc-max").text(qty_text).toggleClass("is-zero", !qty);
+			// The same quantity again under the table, with its UOM, one line per row.
+			results.push(`
+				<li class="ag-gc-result">
+					<span class="ag-gc-result-no">${i + 1}.</span>
+					<span class="ag-gc-result-qty ${qty ? "" : "is-zero"}">${this.esc(qty_text)}</span>
+					<span class="ag-gc-result-uom">${this.esc(size.uom)}</span>
+				</li>`);
 		});
+		$("#ag-gc-results").html(results.join("")).prop("hidden", !results.length);
 	}
 }
 </script>

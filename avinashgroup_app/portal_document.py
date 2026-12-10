@@ -102,6 +102,5 @@ def _totals(doc):
 	rows.append((_("Grand Total"), doc.get_formatted("grand_total"), "is-grand"))
 	if doc.get("rounded_total") and not doc.is_rounded_total_disabled() and doc.rounded_total != doc.grand_total:
 		rows.append((_("Rounded Total"), doc.get_formatted("rounded_total"), "is-grand"))
-	if doc.doctype == "Sales Invoice":
-		rows.append((_("Outstanding"), doc.get_formatted("outstanding_amount"), "is-due" if doc.outstanding_amount else ""))
+	# An invoice shows no Outstanding row: the portal does not show what is still due per bill.
 	return rows
