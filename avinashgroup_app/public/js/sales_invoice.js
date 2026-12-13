@@ -66,7 +66,10 @@ frappe.ui.form.on("Sales Invoice", {
     // settled, same delay convention as taxes_and_charges above.
     is_pos: function(frm) {
         sync_pos_rounding(frm);
-        setTimeout(() => sync_custom_totals(frm), 500);
+        setTimeout(() => {
+            sync_custom_totals(frm);
+            render_credit_banner(frm);
+        }, 500);
     },
 
     company: function(frm) {
@@ -1125,6 +1128,25 @@ function credit_invoice_amount(frm) {
     return flt(frm.doc.custom_expected_grand_total) || flt(frm.doc.grand_total);
 }
 
+// Same rule as _pos_paid_in_full in credit_control.py: POS ticked AND the
+// payment rows (less change) cover the bill. The bill is the VAT-inclusive
+// total rounded the same way sync_pos_payment_amount fills the payment row.
+function pos_paid_in_full(frm) {
+    if (!cint(frm.doc.is_pos)) return false;
+
+    const raw_total = credit_invoice_amount(frm);
+    const bill_total = frm.doc.disable_rounded_total
+        ? raw_total
+        : round_based_on_smallest_currency_fraction(
+            raw_total, frm.doc.currency, precision('grand_total'));
+
+    const paid = (frm.doc.payments || [])
+        .reduce((sum, row) => sum + flt(row.amount), 0)
+        - flt(frm.doc.change_amount);
+
+    return bill_total > 0 && paid >= bill_total - 0.01;
+}
+
 // The banner is decoration; the form is not. render_credit_banner runs inside
 // the refresh, customer, grand_total and posting_date handler chains, and on
 // grand_total it is the ONLY statement -- so an exception escaping it does not
@@ -1170,6 +1192,11 @@ function build_credit_banner(frm) {
     // without a headline, or the form jumps again.
     if (frm.doc.is_return) {
         set_credit_banner(frm, "Credit limits do not apply to returns",
+                          "muted", credit_placeholder_tiles());
+        return;
+    }
+    if (pos_paid_in_full(frm)) {
+        set_credit_banner(frm, "Paid in full at the counter (POS) — credit limits do not apply",
                           "muted", credit_placeholder_tiles());
         return;
     }
@@ -1357,3 +1384,14 @@ function build_credit_banner(frm) {
 
     set_credit_banner(frm, status, tone, tiles.join(""));
 }
+
+// Payment rows decide whether a POS bill is paid in full, which decides if the
+// credit limits apply (see pos_paid_in_full). Re-draw the strip when they change.
+frappe.ui.form.on("Sales Invoice Payment", {
+    amount: function(frm) {
+        render_credit_banner(frm);
+    },
+    payments_remove: function(frm) {
+        render_credit_banner(frm);
+    },
+});

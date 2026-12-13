@@ -3,7 +3,7 @@
 
 
 import frappe
-from frappe.utils import getdate, nowdate, flt, fmt_money
+from frappe.utils import getdate, nowdate, flt, cint, fmt_money
 
 
 
@@ -468,6 +468,23 @@ def _credit_state(customer, as_of=None, new_amount=0, exclude_invoice=None, curr
 # ENFORCEMENT — hooks.py doc_events["Sales Invoice"]["validate"]
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _pos_paid_in_full(doc):
+    """True when the POS payment rows (less change given back) cover the bill.
+
+    Bill = rounded_total when rounding is on, else grand_total. Write-off and
+    advances are not counted as payment here.
+    """
+    if cint(doc.disable_rounded_total) or not flt(doc.rounded_total):
+        bill_total = flt(doc.grand_total)
+    else:
+        bill_total = flt(doc.rounded_total)
+
+    paid = sum(flt(row.amount) for row in (doc.payments or []))
+    paid -= flt(doc.change_amount)
+
+    return paid >= bill_total - 0.01
+
+
 def validate_sales_invoice(doc, method):
     """Block the invoice if the customer has breached a credit limit.
 
@@ -490,6 +507,12 @@ def validate_sales_invoice(doc, method):
     # A zero-value invoice consumes no credit.
     new_invoice_amount = flt(doc.grand_total)
     if new_invoice_amount <= 0:
+        return
+
+    # A POS invoice paid in full at the counter gives no credit. The tick alone
+    # is not enough: the payment rows must cover the whole bill, otherwise the
+    # unpaid part is credit and goes through the normal checks below.
+    if doc.is_pos and _pos_paid_in_full(doc):
         return
 
     state = _credit_state(

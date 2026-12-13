@@ -608,7 +608,6 @@ class AgMyAccount {
 			$box.append($('<div class="ag-empty">').text(__("Nothing billed to this account yet. Your bills and orders will appear here.")));
 			return;
 		}
-		const tones = { due: "is-warn", stop: "is-stop", ok: "is-ok" };
 		const $list = $('<ul class="ag-list">');
 		rows.forEach((r) => {
 			const $a = $('<a class="ag-item">').attr("href", r.route);
@@ -627,7 +626,6 @@ class AgMyAccount {
 			$a.append($meta);
 
 			const $end = $('<span class="ag-item-end">').append($('<span class="ag-item-amount">').text(r.amount));
-			if (r.state) $end.append($('<span class="ag-badge">').addClass(tones[r.tone] || "").text(r.state));
 			$a.append($end);
 			$list.append($("<li>").append($a));
 		});

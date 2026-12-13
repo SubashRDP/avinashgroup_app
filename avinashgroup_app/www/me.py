@@ -17,7 +17,7 @@ What it adds over the stock page:
     is never shown a number that differs from the one the office sees.
 
   * The account's recent bills and orders, with the number the customer was
-    actually handed and what is still due on each. This is the page's content;
+    actually handed, date and amount (no status). This is the page's content;
     the stock /me had none, and a customer opening it learned nothing.
 
   * The portal menu, laid out by weight instead of alphabetically: the two
@@ -39,7 +39,6 @@ from frappe import _
 from frappe.utils import fmt_money
 from frappe.website.utils import get_portal_sidebar_items
 
-from avinashgroup_app.custom_code.Override.overrides import SalesOrder
 from avinashgroup_app.portal_cutoff import cutoff_for_session
 from avinashgroup_app.templates.pages.place_order import get_credit_snapshot
 from avinashgroup_app.utils.voucher_numbers import resolve as resolve_voucher_numbers
@@ -146,7 +145,7 @@ def _miti(date):
 		return ""
 
 
-def _recent_activity(customer_names, labels, exposure):
+def _recent_activity(customer_names, labels):
 	"""The last few submitted bills and orders of the given customers, newest first.
 
 	The page calls this for ONE customer at a time, so Recent always describes
@@ -158,14 +157,8 @@ def _recent_activity(customer_names, labels, exposure):
 	this reads past the doctype's own permissions and must never be handed a
 	customer that did not come from _portal_customers.
 
-	`exposure` is {customer: what the credit engine says the account owes}, and
-	it is what decides whether a bill may be called "Due". A Sales Invoice's own
-	outstanding_amount ignores the unallocated advance pool, so a prepaid dealer
-	carrying 161,392 in advance had every bill on this list flagged Due directly
-	beneath a header reading "Nothing outstanding" -- both from real data, and
-	the page contradicting itself. The engine has the only account-level answer,
-	so the engine decides; a customer whose position was not computed (past
-	MAX_EAGER_SNAPSHOTS) gets no flag rather than a guessed one.
+	Rows carry no status (Paid / Due / Overdue / Closed ...): the list shows
+	number, date and amount only.
 	"""
 	if not customer_names:
 		return []
@@ -183,7 +176,7 @@ def _recent_activity(customer_names, labels, exposure):
 		"""
 		SELECT * FROM (
 			SELECT 'Sales Invoice' AS doctype, name, customer, posting_date AS date,
-			       grand_total, outstanding_amount, status, NULL AS billing_status, currency
+			       grand_total, currency
 			FROM `tabSales Invoice`
 			WHERE docstatus = 1 AND customer IN %(customers)s
 			  AND (posting_date >= %(cutoff)s OR is_opening = 'Yes')
@@ -193,7 +186,7 @@ def _recent_activity(customer_names, labels, exposure):
 		UNION ALL
 		SELECT * FROM (
 			SELECT 'Sales Order' AS doctype, name, customer, transaction_date AS date,
-			       grand_total, NULL AS outstanding_amount, status, billing_status, currency
+			       grand_total, currency
 			FROM `tabSales Order`
 			WHERE docstatus = 1 AND customer IN %(customers)s
 			  AND transaction_date >= %(cutoff)s
@@ -217,42 +210,6 @@ def _recent_activity(customer_names, labels, exposure):
 	out = []
 	for r in rows:
 		is_invoice = r.doctype == "Sales Invoice"
-		due = float(r.outstanding_amount or 0) if is_invoice else 0.0
-
-		if not is_invoice:
-			# Same label as the /orders list (SalesOrder.set_indicator): billing
-			# progress, except On Hold / Closed, which keep their own status.
-			pill = SalesOrder.PORTAL_BILLING_STATUS.get(r.billing_status)
-			if pill and r.status not in ("On Hold", "Closed"):
-				state = _(pill[0])
-			else:
-				state = _(r.status or "")
-			tone = "plain"
-		elif due <= 0:
-			state, tone = _("Paid"), "ok"
-		elif exposure.get(r.customer) is None:
-			state, tone = "", "plain"
-		elif exposure[r.customer] <= 0:
-			# The bill is open, but the account is square: the customer's
-			# advance covers it. Saying so is both true and the answer to the
-			# question the row would otherwise raise.
-			state, tone = _("Covered by advance"), "ok"
-		else:
-			# On an untouched bill the outstanding IS the grand total, and
-			# printing it under the amount stacked the same figure twice. Only
-			# a part-paid bill has a second number worth stating.
-			part_paid = abs(due - float(r.grand_total or 0)) > 0.01
-			# Overdue is the invoice's own status, the word /invoices prints for
-			# the same bill. It follows the due date, not the credit limits.
-			overdue = (r.status or "").startswith("Overdue")
-			word = "Overdue" if overdue else "Due"
-			if part_paid:
-				amount = fmt_money(due, 2, currency=r.currency)
-				state = _("{0} overdue").format(amount) if overdue else _("{0} due").format(amount)
-			else:
-				state = _(word)
-			tone = "stop" if overdue else "due"
-
 		out.append({
 			"number": numbers.get((r.doctype, r.name)) or r.name,
 			"route": ("/invoices/" if is_invoice else "/orders/") + r.name,
@@ -261,8 +218,6 @@ def _recent_activity(customer_names, labels, exposure):
 			"miti": _miti(r.date) or frappe.utils.formatdate(r.date, "d MMM yyyy"),
 			"date": frappe.utils.formatdate(r.date, "d MMM yyyy"),
 			"amount": fmt_money(r.grand_total or 0, 2, currency=r.currency),
-			"state": state,
-			"tone": tone,
 			# only worth printing when the customer holds more than one account
 			"account": labels.get(r.customer, "") if len(customer_names) > 1 else "",
 		})
@@ -311,8 +266,7 @@ def _portal_customers():
 def _account_view(customer, labels):
 	"""One customer's card figures and Recent list, always computed together."""
 	snapshot = get_credit_snapshot(customer) or {}
-	exposure = {customer: snapshot.get("outstanding")} if snapshot else {}
-	return {"snapshot": snapshot, "recent": _recent_activity([customer], labels, exposure)}
+	return {"snapshot": snapshot, "recent": _recent_activity([customer], labels)}
 
 
 @frappe.whitelist()
