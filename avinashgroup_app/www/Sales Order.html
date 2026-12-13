@@ -41,9 +41,9 @@ body { background: #EDF0F7; }
 }
 .ol-mark {
 	flex: none; width: 46px; height: 46px; display: grid; place-items: center;
-	background: var(--ol-red-600); border-radius: 10px; box-shadow: 0 6px 16px -8px rgba(214, 32, 42, .8);
+	background: #fff; border: 1px solid var(--ol-line); border-radius: 10px; box-shadow: 0 6px 16px -10px rgba(16, 24, 64, .45);
 }
-.ol-mark svg { width: 22px; height: 28px; display: block; }
+.ol-mark img { height: 40px; width: auto; display: block; }
 .ol-head-text { flex: 1 1 180px; min-width: 0; }
 .ol-eyebrow {
 	margin: 0 0 2px; font-family: var(--ol-cond); font-size: 12px; font-weight: 600;
@@ -133,7 +133,7 @@ body { background: #EDF0F7; }
 }
 
 .ol-empty { padding: 44px 20px; text-align: center; }
-.ol-empty svg { width: 34px; height: 46px; color: var(--ol-navy-500); }
+.ol-empty img { height: 64px; width: auto; }
 .ol-empty h2 { margin: 12px 0 4px; font-size: 20px; font-weight: 700; color: var(--ol-navy-900); }
 .ol-empty p { margin: 0 auto 16px; max-width: 380px; font-size: 14.5px; color: var(--ol-muted); }
 .ol-foot { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 16px; }
@@ -155,11 +155,7 @@ body { background: #EDF0F7; }
 <div class="ol">
 	<header class="ol-head">
 		<div class="ol-mark" aria-hidden="true">
-			<svg viewBox="0 0 20 30" fill="none">
-				<path d="M8.4 2.2h3.2v2.4H8.4z" fill="#fff"/>
-				<path d="M10 4.6c-3.6 0-5.4 2.2-5.4 5.2v14.4c0 2 1.2 3.4 3 3.4h4.8c1.8 0 3-1.4 3-3.4V9.8c0-3-1.8-5.2-5.4-5.2Z" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/>
-				<path d="M5.2 12.6h9.6" stroke="#fff" stroke-width="1.5" opacity=".65"/>
-			</svg>
+			<img src="/assets/avinashgroup_app/images/portal_cylinder.png" alt="">
 		</div>
 		<div class="ol-head-text">
 			<p class="ol-eyebrow">{{ _("Customer Portal") }}</p>
@@ -202,7 +198,7 @@ body { background: #EDF0F7; }
 		</ul>
 		{% else %}
 		<div class="ol-empty">
-			<svg viewBox="0 0 20 30" fill="none" aria-hidden="true"><path d="M8.4 2.2h3.2v2.4H8.4z" fill="currentColor"/><path d="M10 4.6c-3.6 0-5.4 2.2-5.4 5.2v14.4c0 2 1.2 3.4 3 3.4h4.8c1.8 0 3-1.4 3-3.4V9.8c0-3-1.8-5.2-5.4-5.2Z" stroke="currentColor" stroke-width="1.5"/></svg>
+			<img src="/assets/avinashgroup_app/images/portal_cylinder.png" alt="">
 			{% if query or status %}
 			<h2>{{ _("No matching orders") }}</h2>
 			<p>{{ _("Try another search or status.") }}</p>
