@@ -66,12 +66,26 @@ def _active_route(path, menu):
 	return None
 
 
+HOME_BRAND_HTML = (
+	'<span style="display:inline-flex;align-items:center;gap:8px">'
+	'<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+	'<path d="M11.3 2.6a1 1 0 0 1 1.4 0l9 8.4a1.2 1.2 0 0 1-.8 2.1H20v8a1.6 1.6 0 0 1-1.6 1.6h-3.9v-6.2'
+	'a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1v6.2H5.6A1.6 1.6 0 0 1 4 21.1v-8h-.9a1.2 1.2 0 0 1-.8-2.1z"/>'
+	'</svg>Home</span>'
+)
+
+
 def update_website_context(context):
 	"""Put the standard menu on customer portal pages; every other page is untouched."""
 	if frappe.session.user == "Guest" or not context.get("no_cache"):
 		return
 	if not getattr(frappe.local, "request", None) or "Customer" not in frappe.get_roles():
 		return
+
+	# Navbar brand: house icon before "Home". Website Settings > Brand HTML,
+	# when filled, still wins.
+	if not context.get("brand_html"):
+		context.brand_html = HOME_BRAND_HTML
 
 	menu = get_standard_menu()
 	active = _active_route(frappe.local.request.path, menu)

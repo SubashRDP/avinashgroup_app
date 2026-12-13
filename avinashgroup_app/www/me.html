@@ -57,9 +57,10 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 	padding: 14px 0 16px; margin-bottom: 18px; border-bottom: 1px solid var(--ag-line);
 }
 .ag-top::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 96px; height: 3px; background: var(--ag-red-600); }
+/* Red cylinder photo, so the tile is white (a red tile would hide it). */
 .ag-mark { flex: none; width: 46px; height: 46px; display: grid; place-items: center;
-	background: var(--ag-red-600); border-radius: 10px; box-shadow: 0 6px 16px -8px rgba(214, 32, 42, .8); }
-.ag-mark svg { width: 22px; height: 28px; display: block; }
+	background: #fff; border: 1px solid var(--ag-line); border-radius: 10px; box-shadow: 0 6px 16px -10px rgba(16, 24, 64, .45); }
+.ag-mark img { height: 40px; width: auto; display: block; }
 .ag-top-text { flex: 1 1 180px; min-width: 0; }
 .ag-eyebrow { margin: 0 0 2px; font-family: var(--ag-cond); font-size: 12px; font-weight: 600;
 	letter-spacing: .16em; text-transform: uppercase; color: var(--ag-navy-500); }
@@ -233,11 +234,7 @@ body[data-path="me"] .page_content { padding-top: 0 !important; margin-top: 0 !i
 <div class="ag-me">
 	<header class="ag-top">
 		<div class="ag-mark" aria-hidden="true">
-			<svg viewBox="0 0 20 30" fill="none">
-				<path d="M8.4 2.2h3.2v2.4H8.4z" fill="#fff"/>
-				<path d="M10 4.6c-3.6 0-5.4 2.2-5.4 5.2v14.4c0 2 1.2 3.4 3 3.4h4.8c1.8 0 3-1.4 3-3.4V9.8c0-3-1.8-5.2-5.4-5.2Z" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/>
-				<path d="M5.2 12.6h9.6" stroke="#fff" stroke-width="1.5" opacity=".65"/>
-			</svg>
+			<img src="/assets/avinashgroup_app/images/portal_cylinder.png" alt="">
 		</div>
 		<div class="ag-top-text">
 			<p class="ag-eyebrow">{{ _("Customer Portal") }}</p>
