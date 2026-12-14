@@ -168,7 +168,7 @@ purchase_invoice_specific_events = {
         "avinashgroup_app.custom_code.common.purchase_taxes_handler.validate_purchase_invoice",
         "avinashgroup_app.custom_code.vehicle_mandatory.validate_purchase_invoice",
         "avinashgroup_app.custom_code.tds_party_mandatory.validate_purchase_invoice",
-        "avinashgroup_app.custom_code.purchase_return_branch.validate_purchase_invoice",
+        "avinashgroup_app.custom_code.return_branch.validate_return_branch",
         "avinashgroup_app.custom_code.gas_purchase_remarks.set_transport_remarks",
     ],
 }
@@ -205,6 +205,7 @@ sales_invoice_specific_events = {
     # credit_control runs last: it reads doc.grand_total, which is only final
     # after the tax pipeline above has built the taxes table and totals.
     "validate": [
+        "avinashgroup_app.custom_code.return_branch.validate_return_branch",
         "avinashgroup_app.custom_code.SalesInvoice.salesinvoice_taxes.before_save_salesinvoice",
         "avinashgroup_app.custom_code.SalesInvoice.salesinvoice_taxes.validate_salesinvoice",
         "avinashgroup_app.custom_code.SalesInvoice.credit_control.validate_sales_invoice",

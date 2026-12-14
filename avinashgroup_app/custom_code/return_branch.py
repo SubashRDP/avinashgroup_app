@@ -1,4 +1,6 @@
-"""A Purchase Invoice return must have the same Branch as its original invoice.
+"""A Sales or Purchase Invoice return must have the same Branch as its original invoice.
+
+Branch IDs are compared, not names: the same branch name exists in many companies.
 
 Skipped when the return has no Return Against, or when the original invoice has
 no Branch, because there is nothing to compare with.
@@ -8,11 +10,11 @@ import frappe
 from frappe import _
 
 
-def validate_purchase_invoice(doc, method=None):
+def validate_return_branch(doc, method=None):
 	if not doc.is_return or not doc.return_against:
 		return
 
-	original_branch = frappe.db.get_value("Purchase Invoice", doc.return_against, "custom_branch")
+	original_branch = frappe.db.get_value(doc.doctype, doc.return_against, "custom_branch")
 	if not original_branch or doc.custom_branch == original_branch:
 		return
 
