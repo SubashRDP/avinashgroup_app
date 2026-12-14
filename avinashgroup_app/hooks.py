@@ -168,6 +168,7 @@ purchase_invoice_specific_events = {
         "avinashgroup_app.custom_code.common.purchase_taxes_handler.validate_purchase_invoice",
         "avinashgroup_app.custom_code.vehicle_mandatory.validate_purchase_invoice",
         "avinashgroup_app.custom_code.tds_party_mandatory.validate_purchase_invoice",
+        "avinashgroup_app.custom_code.purchase_return_branch.validate_purchase_invoice",
         "avinashgroup_app.custom_code.gas_purchase_remarks.set_transport_remarks",
     ],
 }
