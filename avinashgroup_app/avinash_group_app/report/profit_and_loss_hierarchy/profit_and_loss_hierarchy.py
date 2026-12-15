@@ -67,8 +67,8 @@ def execute(filters=None):
 
 	columns = get_columns(filters.periodicity, period_list, filters.accumulated_values, filters.company)
 
-	# add a "Total" column that holds the sum of all period values in each row
-	add_row_total_column(columns, data, period_list)
+	# add a "Total" column: sum of the periods, or the last period when values are accumulated
+	add_row_total_column(columns, data, period_list, filters.accumulated_values)
 
 	currency = filters.presentation_currency or frappe.get_cached_value(
 		"Company", filters.company, "default_currency"
@@ -88,12 +88,18 @@ def execute(filters=None):
 	return columns, data, None, chart, report_summary, primitive_summary
 
 
-def add_row_total_column(columns, data, period_list):
-	"""Add a separate 'Total' column = sum of all period values in each row.
+def add_row_total_column(columns, data, period_list, accumulated_values=False):
+	"""Add a separate 'Total' column to every row.
 
 	Unlike erpnext's default behaviour (which only shows a Total column when
 	values are not accumulated and the periodicity is not Yearly), this always
-	exposes a Total column so every row shows the row-wise sum of its periods.
+	exposes a Total column.
+
+	Not accumulated: Total = sum of the period values.
+	Accumulated: each period already holds the running total from the start, so
+	Total = the last period's value (summing them would count earlier periods
+	again). This matches erpnext's own prepare_data.
+
 	Rows that were blanked (e.g. by the account-level filter) keep an empty
 	Total instead of showing 0.
 	"""
@@ -109,6 +115,8 @@ def add_row_total_column(columns, data, period_list):
 		if values and all(v is None for v in values):
 			# row intentionally blanked -> keep Total empty too
 			row["total"] = None
+		elif accumulated_values:
+			row["total"] = flt(row.get(period_keys[-1]), 3)
 		else:
 			row["total"] = flt(sum(flt(v) for v in values if v is not None), 3)
 
