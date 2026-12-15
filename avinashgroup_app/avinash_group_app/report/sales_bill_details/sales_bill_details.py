@@ -246,26 +246,32 @@ def get_columns():
 
 def get_data(filters):
 	conditions = "si.docstatus = 1 AND si.is_return = 0"
+	# Filter values go to the database as parameters, never pasted into the SQL text.
+	params = frappe._dict(filters)
 
-	if filters.get("company"):
-		placeholders = ", ".join(["'{}'".format(c) for c in _as_list(filters.get("company"))])
-		conditions += " AND si.company IN ({})".format(placeholders)
+	company_values = _as_list(filters.get("company"))
+	if company_values:
+		params["company"] = tuple(company_values)
+		conditions += " AND si.company IN %(company)s"
 	if filters.get("from_date"):
 		conditions += " AND si.posting_date >= %(from_date)s"
 	if filters.get("to_date"):
 		conditions += " AND si.posting_date <= %(to_date)s"
-	if filters.get("customer"):
-		placeholders = ", ".join(["'{}'".format(c) for c in _as_list(filters.get("customer"))])
-		conditions += " AND si.customer IN ({})".format(placeholders)
-	if filters.get("invoice_no"):
-		placeholders = ", ".join(["'{}'".format(v) for v in _as_list(filters.get("invoice_no"))])
-		conditions += " AND si.name IN ({})".format(placeholders)
+	customer_values = _as_list(filters.get("customer"))
+	if customer_values:
+		params["customer"] = tuple(customer_values)
+		conditions += " AND si.customer IN %(customer)s"
+	invoice_no_values = _as_list(filters.get("invoice_no"))
+	if invoice_no_values:
+		params["invoice_no"] = tuple(invoice_no_values)
+		conditions += " AND si.name IN %(invoice_no)s"
 	if filters.get("vehicle"):
 		conditions += " AND si.custom_vehicle_no LIKE %(vehicle)s"
-		filters["vehicle"] = "%{}%".format(filters["vehicle"])
-	if filters.get("branch"):
-		placeholders = ", ".join(["'{}'".format(b) for b in _as_list(filters.get("branch"))])
-		conditions += " AND si.custom_branch IN ({})".format(placeholders)
+		params["vehicle"] = "%{}%".format(filters["vehicle"])
+	branch_values = _as_list(filters.get("branch"))
+	if branch_values:
+		params["branch"] = tuple(branch_values)
+		conditions += " AND si.custom_branch IN %(branch)s"
 
 	return frappe.db.sql(
 		f"""
@@ -293,7 +299,7 @@ def get_data(filters):
 		GROUP BY si.name
 		ORDER BY si.posting_date DESC
 		""",
-		filters,
+		params,
 		as_dict=True,
 	)
 

@@ -569,20 +569,25 @@ def _total_row(label, rows, numeric_fields):
 def get_data(filters, is_return=0):
 	is_return = 1 if is_return else 0
 	conditions = f"si.docstatus = 1 AND si.is_return = {is_return}"
+	# Filter values go to the database as parameters, never pasted into the SQL text.
+	params = frappe._dict(filters)
 
-	if filters.get("company"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("company")])
-		conditions += " AND si.company IN ({})".format(placeholders)
+	company_values = _as_list(filters.get("company"))
+	if company_values:
+		params["company"] = tuple(company_values)
+		conditions += " AND si.company IN %(company)s"
 	if filters.get("from_date"):
 		conditions += " AND si.posting_date >= %(from_date)s"
 	if filters.get("to_date"):
 		conditions += " AND si.posting_date <= %(to_date)s"
-	if filters.get("customer"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("customer")])
-		conditions += " AND si.customer IN ({})".format(placeholders)
-	if filters.get("branch"):
-		placeholders = ", ".join(["'{}'".format(b) for b in filters.get("branch")])
-		conditions += " AND si.custom_branch IN ({})".format(placeholders)
+	customer_values = _as_list(filters.get("customer"))
+	if customer_values:
+		params["customer"] = tuple(customer_values)
+		conditions += " AND si.customer IN %(customer)s"
+	branch_values = _as_list(filters.get("branch"))
+	if branch_values:
+		params["branch"] = tuple(branch_values)
+		conditions += " AND si.custom_branch IN %(branch)s"
 
 	return frappe.db.sql(
 		f"""
@@ -611,6 +616,6 @@ def get_data(filters, is_return=0):
 		GROUP BY si.name
 		ORDER BY si.posting_date ASC
 		""",
-		filters,
+		params,
 		as_dict=True,
 	)

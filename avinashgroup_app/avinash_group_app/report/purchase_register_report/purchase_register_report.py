@@ -181,20 +181,25 @@ def get_detail_data(filters):
 	`custom_nepali_miti` rather than the supplier invoice miti."""
 	is_return = 1 if filters.get("is_return") else 0
 	conditions = f"pi.docstatus = 1 AND pi.is_return = {is_return}"
+	# Filter values go to the database as parameters, never pasted into the SQL text.
+	params = frappe._dict(filters)
 
-	if filters.get("company"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("company")])
-		conditions += " AND pi.company IN ({})".format(placeholders)
+	company_values = _as_list(filters.get("company"))
+	if company_values:
+		params["company"] = tuple(company_values)
+		conditions += " AND pi.company IN %(company)s"
 	if filters.get("from_date"):
 		conditions += " AND pi.posting_date >= %(from_date)s"
 	if filters.get("to_date"):
 		conditions += " AND pi.posting_date <= %(to_date)s"
-	if filters.get("supplier"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("supplier")])
-		conditions += " AND pi.supplier IN ({})".format(placeholders)
-	if filters.get("purchase_type"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("purchase_type")])
-		conditions += " AND pi.custom_purchase_type IN ({})".format(placeholders)
+	supplier_values = _as_list(filters.get("supplier"))
+	if supplier_values:
+		params["supplier"] = tuple(supplier_values)
+		conditions += " AND pi.supplier IN %(supplier)s"
+	purchase_type_values = _as_list(filters.get("purchase_type"))
+	if purchase_type_values:
+		params["purchase_type"] = tuple(purchase_type_values)
+		conditions += " AND pi.custom_purchase_type IN %(purchase_type)s"
 
 	return frappe.db.sql(
 		f"""
@@ -229,7 +234,7 @@ def get_detail_data(filters):
 		GROUP BY pi.name
 		ORDER BY pi.posting_date ASC
 		""",
-		filters,
+		params,
 		as_dict=True,
 	)
 
@@ -617,20 +622,25 @@ def execute(filters=None):
 def get_data(filters):
 	is_return = 1 if filters.get("is_return") else 0
 	conditions = f"pi.docstatus = 1 AND pi.is_return = {is_return}"
+	# Filter values go to the database as parameters, never pasted into the SQL text.
+	params = frappe._dict(filters)
 
-	if filters.get("company"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("company")])
-		conditions += " AND pi.company IN ({})".format(placeholders)
+	company_values = _as_list(filters.get("company"))
+	if company_values:
+		params["company"] = tuple(company_values)
+		conditions += " AND pi.company IN %(company)s"
 	if filters.get("from_date"):
 		conditions += " AND pi.posting_date >= %(from_date)s"
 	if filters.get("to_date"):
 		conditions += " AND pi.posting_date <= %(to_date)s"
-	if filters.get("supplier"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("supplier")])
-		conditions += " AND pi.supplier IN ({})".format(placeholders)
-	if filters.get("purchase_type"):
-		placeholders = ", ".join(["'{}'".format(c) for c in filters.get("purchase_type")])
-		conditions += " AND pi.custom_purchase_type IN ({})".format(placeholders)
+	supplier_values = _as_list(filters.get("supplier"))
+	if supplier_values:
+		params["supplier"] = tuple(supplier_values)
+		conditions += " AND pi.supplier IN %(supplier)s"
+	purchase_type_values = _as_list(filters.get("purchase_type"))
+	if purchase_type_values:
+		params["purchase_type"] = tuple(purchase_type_values)
+		conditions += " AND pi.custom_purchase_type IN %(purchase_type)s"
 
 	rows = frappe.db.sql(
 		f"""
@@ -667,7 +677,7 @@ def get_data(filters):
 		GROUP BY pi.name
 		ORDER BY pi.posting_date ASC
 		""",
-		filters,
+		params,
 		as_dict=True,
 	)
 	return rows
