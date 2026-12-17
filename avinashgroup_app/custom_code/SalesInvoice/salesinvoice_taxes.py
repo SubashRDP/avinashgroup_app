@@ -198,11 +198,11 @@ def restore_return_item_taxes(doc):
     Return invoices arrive from the Create > Return mapper with
     custom_vat_amount, custom_excise_value and custom_total zeroed — those
     fields are no_copy on Sales Invoice Item. 'VAT 13%' rows self-heal
-    because their VAT is recalculated from the (negative) net amount, but
-    manual 'Amount' VAT and excise are never recalculated, so without this
-    the credit note silently drops them: the refund is short by the VAT and
-    no VAT reversal reaches the GL. Restore both from the original invoice
-    row, scaled to the returned qty (partial returns), with the return sign.
+    because their VAT is recalculated from the (negative) net amount.
+    A row whose original was manual 'Amount' VAT is switched to 'VAT 13%',
+    so its VAT becomes 13% of the returned amount. Excise is never
+    recalculated, so it is restored from the original invoice row, scaled
+    to the returned qty (partial returns), with the return sign.
     """
     if not (getattr(doc, "is_return", 0) and getattr(doc, "doctype", None) == "Sales Invoice"):
         return
@@ -220,8 +220,10 @@ def restore_return_item_taxes(doc):
         if not src or not flt(src.qty):
             continue
         ratio = abs(flt(item.qty)) / abs(flt(src.qty))
-        if src.custom_vat_apply_on == "Amount" and not flt(item.custom_vat_amount):
-            item.custom_vat_amount = flt(-abs(flt(src.custom_vat_amount) * ratio), 2)
+        # Original row was manual 'Amount' VAT: the return row uses 'VAT 13%',
+        # so calculate_item_vat_amounts works out 13% of the returned amount.
+        if src.custom_vat_apply_on == "Amount":
+            item.custom_vat_apply_on = "VAT 13%"
         if not flt(item.custom_excise_value):
             item.custom_excise_value = flt(-abs(flt(src.custom_excise_value) * ratio), 2)
 

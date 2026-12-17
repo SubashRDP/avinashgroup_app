@@ -36,9 +36,10 @@ frappe.ui.form.on("Sales Invoice", {
         fetch_credit_banner(frm);
     },
 
-    before_save: function(frm) {
+    before_save: async function(frm) {
         sync_custom_totals(frm);
-        return force_all_si_warehouses(frm);
+        await force_all_si_warehouses(frm);
+        await confirm_vat_not_13(frm);
     },
 
     // When set_warehouse changes, ERPNext propagates it to all item rows.
@@ -884,6 +885,46 @@ function apply_return_signs(frm, cdt, cdn) {
     }
 }
 
+/**
+ * Before save (invoice and return): if any row's VAT is not 13% of its amount
+ * (custom_total), ask "still want to save?". Yes saves, No stops the save.
+ * Covers 'Amount' rows with a different VAT and 'VAT 0%' rows.
+ * Returns are negative, so both sides are compared as absolute values.
+ */
+function confirm_vat_not_13(frm) {
+    const bad_rows = [];
+    (frm.doc.items || []).forEach(function(item) {
+        const vat = Math.abs(flt(item.custom_vat_amount, 2));
+        const expected = Math.abs(flt((flt(item.custom_total) * 13) / 100, 2));
+        if (vat !== expected) {
+            bad_rows.push(
+                __("Row {0}: {1} — Amount {2}, VAT {3} (13% = {4})", [
+                    item.idx,
+                    item.item_name || item.item_code || "",
+                    format_currency(Math.abs(flt(item.custom_total)), frm.doc.currency),
+                    format_currency(vat, frm.doc.currency),
+                    format_currency(expected, frm.doc.currency),
+                ])
+            );
+        }
+    });
+
+    if (!bad_rows.length) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+        frappe.confirm(
+            __("VAT is not 13% of amount in these rows:") +
+                "<br><br>" + bad_rows.join("<br>") +
+                "<br><br>" + __("Still want to save?"),
+            function() { resolve(); },
+            function() {
+                frappe.validated = false;
+                resolve();
+            }
+        );
+    });
+}
+
 function is_sales_return(frm) {
     return (
         frm &&
@@ -920,6 +961,18 @@ async function restore_return_vat(frm) {
         } else if (item.custom_vat_apply_on === "Amount" && item.sales_invoice_item) {
             need_source = true;
         }
+    }
+
+    // A return row made from an 'Amount' invoice row switches to 'VAT 13%'
+    // (same as server restore_return_item_taxes). Draft only.
+    if (frm.doc.docstatus === 0) {
+        for (const item of items) {
+            if (item.custom_vat_apply_on === "Amount" && item.sales_invoice_item) {
+                await frappe.model.set_value(item.doctype, item.name, "custom_vat_apply_on", "VAT 13%");
+                changed = true;
+            }
+        }
+        need_source = false;
     }
 
     // Pass 2 — manual 'Amount' rows: restore from the ORIGINAL invoice.
