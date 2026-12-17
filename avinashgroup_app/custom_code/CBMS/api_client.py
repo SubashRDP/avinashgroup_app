@@ -188,6 +188,60 @@ def _predates_send_from_date(config, document_date, doc, triggered_from):
 	return True
 
 
+VAT_RATE = 0.13
+# Largest gap allowed between VAT and 13% of Taxable Sales (VAT), for rounding.
+VAT_TOLERANCE = 0.01
+# Start of sync_response on a bill held by the VAT check; sync_now reads it.
+VAT_HOLD_PREFIX = "Held: "
+
+
+def _vat_mismatch(doc):
+	"""Return why the VAT is wrong, or "" when VAT is 13% of Taxable Sales (VAT)
+	within VAT_TOLERANCE. 0 taxable with 0 VAT passes (exempt / 0% bills)."""
+	taxable = _amount(doc.taxable_sales_vat)
+	vat = _amount(doc.vat)
+	expected = taxable * VAT_RATE
+	# Rounded to 4 places so a gap of exactly 0.01 is not lost to float noise.
+	if flt(abs(vat - expected), 4) <= VAT_TOLERANCE:
+		return ""
+	return "VAT {0:,.2f} is not 13% of Taxable Sales (VAT) {1:,.2f} (should be {2:,.2f})".format(
+		vat, taxable, flt(expected, 2)
+	)
+
+
+def _held_for_vat(doc, triggered_from):
+	"""True when the VAT check fails: the record is set back to Pending with the
+	reason in sync_response, and nothing is sent to IRD.
+
+	The record stays not-Synced, so the retry job keeps re-checking it; once the
+	amounts are corrected it is sent on the next run. The hold is logged once
+	per reason, not on every retry, and again on every Manual / Submit attempt."""
+	reason = _vat_mismatch(doc)
+	if not reason:
+		return False
+
+	note = VAT_HOLD_PREFIX + reason
+	last_log = frappe.db.get_value(
+		"CBMS Sync Log",
+		{"cbms_ref": doc.name},
+		["operation", "details"],
+		order_by="creation desc",
+		as_dict=True,
+	)
+	already_logged = last_log and last_log.operation == "Held" and last_log.details == note
+	if triggered_from != "Retry" or not already_logged:
+		log_cbms_activity(doc, "Held", details=note, triggered_from=triggered_from)
+
+	frappe.db.set_value(
+		doc.doctype,
+		doc.name,
+		{"sync_status": "Pending", "is_synced": 0, "is_realtime": 0, "sync_response": note[:500]},
+		update_modified=False,
+	)
+	frappe.db.commit()
+	return True
+
+
 def send_bill_to_cbms(cbms_bill_name, triggered_from="Retry", timeout=REQUEST_TIMEOUT):
 	"""POST a CBMS Bill to /api/bill. Always returns True/False, never raises."""
 	try:
@@ -199,6 +253,8 @@ def send_bill_to_cbms(cbms_bill_name, triggered_from="Retry", timeout=REQUEST_TI
 		if not config.enable_cbms:
 			return False
 		if _predates_send_from_date(config, bill.invoice_date, bill, triggered_from):
+			return False
+		if _held_for_vat(bill, triggered_from):
 			return False
 
 		realtime = _is_realtime(triggered_from)
@@ -258,8 +314,15 @@ def sync_now(cbms_doctype, name):
 		ok = send_return_to_cbms(name, triggered_from="Manual")
 
 	status, response = frappe.db.get_value(cbms_doctype, name, ["sync_status", "sync_response"])
-	held = not ok and status != "Failed" and _last_log_operation(name) == "Held"
-	return {"ok": bool(ok), "sync_status": status, "sync_response": response, "held": held}
+	vat_held = not ok and (response or "").startswith(VAT_HOLD_PREFIX)
+	held = not ok and not vat_held and status != "Failed" and _last_log_operation(name) == "Held"
+	return {
+		"ok": bool(ok),
+		"sync_status": status,
+		"sync_response": response,
+		"held": held,
+		"vat_held": vat_held,
+	}
 
 
 def _last_log_operation(cbms_ref):
@@ -304,6 +367,8 @@ def send_return_to_cbms(cbms_bill_return_name, triggered_from="Retry", timeout=R
 		if _predates_send_from_date(
 			config, bill_return.credit_note_date, bill_return, triggered_from
 		):
+			return False
+		if _held_for_vat(bill_return, triggered_from):
 			return False
 
 		original_synced = frappe.db.get_value(

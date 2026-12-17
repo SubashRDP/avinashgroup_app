@@ -2,7 +2,8 @@
 
 One row per event in a bill's journey to IRD: Queued (created on invoice
 submit), Synced / Failed (each actual HTTP attempt, with the response code),
-Held (a return waiting because its original bill is not Synced yet).
+Held (a return waiting because its original bill is not Synced yet, or a bill/return
+whose VAT is not 13% of Taxable Sales (VAT)).
 
 log_cbms_activity never raises: a broken audit trail must not break invoice
 submission or the background sender. It also never commits — callers own the

@@ -16,6 +16,12 @@ frappe.ui.form.on("CBMS Bill", {
 				frm.reload_doc();
 				if (m.ok) {
 					frappe.show_alert({ message: __("Synced with CBMS"), indicator: "green" });
+				} else if (m.vat_held) {
+					frappe.msgprint({
+						title: __("Held"),
+						indicator: "orange",
+						message: __("Not sent to IRD. {0}", [m.sync_response]),
+					});
 				} else {
 					frappe.msgprint({
 						title: __("Not Synced"),

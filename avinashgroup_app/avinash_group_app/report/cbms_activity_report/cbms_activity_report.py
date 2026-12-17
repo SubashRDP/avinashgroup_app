@@ -9,7 +9,8 @@ Report (AD date, BS date, time, user):
   Queued -> the CBMS Bill / Bill Return was created on invoice submit
   Synced -> an HTTP attempt IRD accepted (response code shown in Details)
   Failed -> an HTTP attempt IRD rejected, or an exception during send
-  Held   -> a return waiting because its original bill is not Synced yet
+  Held   -> a return waiting because its original bill is not Synced yet,
+            or a bill/return whose VAT is not 13% of Taxable Sales (VAT)
 """
 
 import frappe
