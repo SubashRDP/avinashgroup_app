@@ -30,6 +30,10 @@ from frappe.utils import cint, get_link_to_form
 
 from erpnext.accounts.party import get_party_account
 
+from avinashgroup_app.avinash_group_app.doctype.bulk_payment_reconciliation.return_settlement import (
+	parties_with_open_returns,
+)
+
 # Customer and Supplier are the only party types with a `custom_company` field
 # to find "the company's parties" by, and the only ones PPR's advance-account
 # filter knows (Customer -> Liability, everything else -> Asset).
@@ -239,7 +243,11 @@ def parties_with_open_items(company, party_type, only_parties=None, from_date=No
 		values["from_date"] = from_date
 		party_condition += " AND posting_date >= %(from_date)s"
 
-	return set(
+	# A return against an already paid invoice is settled by reconciliation even
+	# with no unpaid bill (return_settlement.py).
+	open_returns = parties_with_open_returns(company, party_type, only_parties, from_date)
+
+	return open_returns | set(
 		frappe.db.sql_list(
 			f"""
 			SELECT party FROM (

@@ -657,6 +657,9 @@ override_doctype_class = {
     # Leave over a day already marked Present is allowed (backdated leave); the
     # punched day becomes a Half Day under policy 3.4. See hr/backdated_leave.py.
     "Leave Application": "avinashgroup_app.hr.backdated_leave.BackdatedLeaveApplication",
+    # Reconciliation settles a return against its own invoice, never with a Journal Entry.
+    # avinash_group_app/doctype/bulk_payment_reconciliation/return_settlement.py
+    "Payment Reconciliation": "avinashgroup_app.avinash_group_app.doctype.bulk_payment_reconciliation.return_settlement.AvinashPaymentReconciliation",
 }
 
 scheduler_events = {
