@@ -42,6 +42,7 @@ from avinashgroup_app.payroll.allowance import (
 	get_employee_allowance_rows,
 	structure_components,
 )
+from avinashgroup_app.payroll.grade import full_basic
 from avinashgroup_app.payroll.special_payout import REGULAR_SLIPS
 
 SOURCE_TAG = "Nepal HRMS Attendance Allowance"
@@ -524,7 +525,7 @@ def _assignment(employee: str, on_date):
 	return frappe.db.get_value(
 		"Salary Structure Assignment",
 		{"employee": employee, "docstatus": 1, "from_date": ["<=", getdate(on_date)]},
-		["base", "salary_structure"],
+		["base", "salary_structure", "custom_gov_increments", "custom_grade_total"],
 		as_dict=True,
 		order_by="from_date desc",
 	) or frappe._dict(base=0, salary_structure=None)
@@ -549,7 +550,8 @@ def _hourly_basic(employee: str, on_date, sc=None, month_days: int | None = None
 	if not days:
 		frappe.throw(_("Cannot work out the hourly wage for {0}: no month length given").format(employee))
 	hours = flt(sc and sc.get("custom_rate_hours_per_day")) or RATE_HOURS_PER_DAY
-	return flt(_assignment(employee, on_date).base) / days / hours
+	# The whole Basic, grade included (payroll/grade.py), not `base` alone.
+	return full_basic(_assignment(employee, on_date)) / days / hours
 
 
 def overtime_rate(employee: str, on_date, month_days: int, sc=None) -> float:

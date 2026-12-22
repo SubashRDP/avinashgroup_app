@@ -55,6 +55,7 @@ from avinashgroup_app.payroll.allowance import (
 	structure_rate,
 	unit_for,
 )
+from avinashgroup_app.payroll.grade import carried
 from avinashgroup_app.payroll.special_payout import REGULAR_SLIPS
 from avinashgroup_app.payroll.year_rollover import tax_slab_for
 
@@ -369,6 +370,8 @@ class SalaryRevision(Document):
 				"payroll_payable_account": current.payroll_payable_account if current else None,
 				"custom_initial_basic": current.get("custom_initial_basic") if current else 0,
 				"custom_ssf_applicable": current.get("custom_ssf_applicable") if current else 1,
+				# Grade inputs carry over; Current Grade is worked out again from the new base.
+				**carried(current),
 			}
 		)
 		for allowance in rows.values():

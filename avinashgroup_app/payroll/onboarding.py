@@ -193,7 +193,8 @@ def structure_rows(profile):
 	payment-days rows. The late fine is a tag the attendance engine prices.
 	"""
 	earnings = [
-		("Basic", "base", 1),
+		# Basic includes the person's gov increments and grade (payroll/grade.py).
+		("Basic", "base + custom_gov_increments + custom_grade_total", 1),
 		("SSF Addition", "B * 0.20 if custom_ssf_applicable else 0", 0),
 	]
 	deductions = [("SSF", "B * 0.31 if custom_ssf_applicable else 0", 0), ("Late Fine", "", 0)]

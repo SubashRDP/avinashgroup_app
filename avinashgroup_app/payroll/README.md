@@ -16,6 +16,7 @@ Code map: [docs/salary-code-map.md](../../docs/salary-code-map.md) — every fun
 | `tax_relief.py` | Retirement cap (SSF + CIT + PF ≤ lower of ⅓ income or 5,00,000) and the women's rebate (`Income Tax Slab.custom_women_rebate_percent`); insurance / CIT declarations use HRMS's own Employee Tax Exemption Declaration (categories seeded by `patches/setup_tax_exemptions`) | `doc_events` → Salary Slip validate, before the override |
 | `income_tax.py` | Nepal salary tax: `TAX_SLABS_BY_YEAR` (one table per fiscal year) and the per-slip override | `doc_events` → Salary Slip validate |
 | `year_rollover.py` | New salary assignments from a fiscal year's first day on the new year's tax slab — HRMS reads the slab from the assignment | called by `hr.year_setup.setup_year` |
+| `grade.py` | Grade on the Salary Structure Assignment: current grade = (base + gov increments) / 30 / 2, cut to 2 decimals; grade total = opening + current; the new year opens at last year's opening + current. Basic = base + gov increments + grade total | `doc_events` → Salary Structure Assignment validate (`set_grade`); `carried` / `next_year_opening` used by Salary Revision, Salary Assignment Upload, `year_rollover` |
 | `bs_period_guard.py` | Refuses a Payroll Entry posted outside the BS month it pays, and a slip whose month differs from its entry's | `doc_events` → validate |
 | `advance_recovery.py` | Employee advance instalments on the slip | Payroll Entry flow |
 | `hr_journal.py` | JV Type / Document No on payroll journals | `doc_events` |

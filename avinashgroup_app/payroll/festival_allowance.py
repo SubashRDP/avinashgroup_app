@@ -19,10 +19,11 @@ Additional Salary of a festival component is tagged the same way, so one typed
 on a Payroll Adjustment by hand is paid by the payout too. How the slip and its
 tax are made: payroll/special_payout.py.
 
-The rule (user, 2026-10-13): one month's BASIC salary — the Salary Structure
-Assignment's `base` on the cut-off date, which is what the structures' Basic
-row pays (formula `base`); no allowance, overtime or grade added, nothing
-deducted — times a factor for service:
+The rule (user, 2026-10-13): one month's BASIC salary — what the structures'
+Basic row pays on the cut-off date, i.e. the assignment's base + gov increments
++ grade total (grade.full_basic; until 2026-12-22 the grade was folded into
+`base` itself); no allowance or overtime added, nothing deducted — times a
+factor for service:
 
     service days = cut-off − joining date        (days elapsed; joining day 0)
     year days    = cut-off − (cut-off one year earlier)   (365, or 366)
@@ -59,6 +60,7 @@ from frappe import _
 from frappe.utils import add_years, cint, date_diff, flt, getdate
 
 from avinashgroup_app.payroll.allowance import current_assignment
+from avinashgroup_app.payroll.grade import full_basic
 
 #: Payroll Adjustment.source for a run of this button; "<SOURCE>: <component>".
 SOURCE = "Festival Allowance"
@@ -112,13 +114,13 @@ def festival_amount(basic: float, factor: float, prorate: int = 1) -> float:
 def monthly_basic(employee: str, on_date) -> tuple:
 	"""(one month's basic, is_daily_wage) on `on_date`, from the salary assignment.
 
-	The assignment's `base` is what the Basic row pays. A Daily Wage structure's
+	Basic = base + gov increments + grade total (grade.full_basic). A Daily Wage structure's
 	base is one day's pay, so its month is that × the BS month's days.
 	"""
 	assignment = current_assignment(employee, on_date)
 	if not assignment:
 		return 0.0, False
-	basic = flt(assignment.get("base"))
+	basic = full_basic(assignment)  # base + gov increments + grade (payroll/grade.py)
 	daily = cint(frappe.db.get_value("Salary Structure", assignment.get("salary_structure"), "custom_daily_wage"))
 	if daily:
 		from rdp_common_app.utils.bs_boundaries import ad_to_bs, get_bs_month_days

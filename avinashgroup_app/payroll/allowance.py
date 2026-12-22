@@ -275,7 +275,11 @@ def current_assignment(employee: str, on_date):
 		cache[key] = frappe.db.get_value(
 			"Salary Structure Assignment",
 			{"employee": employee, "docstatus": 1, "from_date": ["<=", getdate(on_date)]},
-			["name", "salary_structure", "base", "custom_initial_basic", "custom_ssf_applicable"],
+			[
+				"name", "salary_structure", "base", "custom_initial_basic", "custom_ssf_applicable",
+				# grade.full_basic: Basic = base + gov increments + grade total
+				"custom_gov_increments", "custom_grade_total",
+			],
 			as_dict=True,
 			order_by="from_date desc",
 		)

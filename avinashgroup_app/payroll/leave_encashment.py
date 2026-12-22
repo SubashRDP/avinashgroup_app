@@ -12,7 +12,7 @@ Leave Type's Earning Component — but three things in stock HRMS do not fit her
      (`leave_encashment_amount_per_day`). Here a structure is shared by a whole
      company and the pay is on each person's assignment, so one figure would pay
      a driver and a manager the same day's rate. `price_encashment` replaces it:
-     per-day rate = the person's monthly basic (assignment `base`) ÷ the Leave
+     per-day rate = the person's monthly basic (assignment base + gov increments + grade total, grade.full_basic) ÷ the Leave
      Type's Encashment Days per Month (blank = the actual days of the BS month
      the encashment is dated in, as overtime does since 2026-10-12).
   2. It encashes on any date. Here encashment happens at two moments only, each
@@ -81,6 +81,7 @@ from rdp_common_app.nepal_hrms_common.doctype.nepal_hrms_settings.nepal_hrms_set
 )
 
 from avinashgroup_app.payroll.allowance import current_assignment
+from avinashgroup_app.payroll.grade import full_basic
 
 SOURCE_TAG = "Leave Encashment"
 RECOVERY_COMPONENT = "Leave Recovery"
@@ -98,7 +99,7 @@ def _bs_month_days(on_date) -> int:
 
 def per_day_rate(employee: str, leave_type: str, on_date) -> tuple:
 	"""(monthly basic, divisor, rate per day) for this person and type on `on_date`."""
-	basic = flt((current_assignment(employee, on_date) or {}).get("base"))
+	basic = full_basic(current_assignment(employee, on_date))  # base + gov increments + grade (payroll/grade.py)
 	# The Leave Type's own days, else the group's pay month (30), else the BS month.
 	divisor = (
 		flt(frappe.get_cached_value("Leave Type", leave_type, "custom_encashment_days_per_month"))

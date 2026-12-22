@@ -17,7 +17,9 @@ the record of what 83/84 paid.
 
 Deliberately narrow:
 
-  * It never changes anyone's pay. A rise is a Salary Revision.
+  * It never changes anyone's pay, except the grade step: the new year's
+    Opening Grade is last year's opening + last year's current grade
+    (payroll/grade.py). Any other rise is a Salary Revision.
   * It refuses to run for a company that has no slab effective from the year's
     first day. Guessing — reusing last year's rates — is exactly the silent
     failure it exists to prevent. The slab comes first (`year_setup`).
@@ -30,6 +32,8 @@ Called by `hr.year_setup.setup_year`; safe to run again.
 import frappe
 from frappe import _
 from frappe.utils import getdate
+
+from avinashgroup_app.payroll.grade import carried, next_year_opening
 
 
 def tax_slab_for(company, on_date):
@@ -81,6 +85,7 @@ def roll_salary_assignments(company, year_start):
 			[
 				"name", "salary_structure", "base", "variable", "currency", "payroll_payable_account",
 				"custom_initial_basic", "custom_ssf_applicable",
+				"custom_gov_increments", "custom_opening_grade", "custom_current_grade",
 			],
 			as_dict=True,
 			order_by="from_date desc",
@@ -106,6 +111,10 @@ def roll_salary_assignments(company, year_start):
 				# and every allowance. Salary Revision carries them the same way.
 				"custom_initial_basic": current.custom_initial_basic,
 				"custom_ssf_applicable": current.custom_ssf_applicable,
+				# Grade: the new year opens at last year's opening + last year's
+				# current grade; the new current grade is worked out on validate.
+				**carried(current),
+				"custom_opening_grade": next_year_opening(current),
 			}
 		)
 		for row in frappe.get_all(

@@ -556,6 +556,9 @@ _add_doc_event("Additional Salary", "validate", "avinashgroup_app.payroll.specia
 _add_doc_event("Salary Structure", "validate", "avinashgroup_app.payroll.allowance.validate_salary_structure")
 _add_doc_event("Salary Structure", "before_update_after_submit", "avinashgroup_app.payroll.allowance.guard_structure_rates")
 _add_doc_event("Salary Structure Assignment", "validate", "avinashgroup_app.payroll.allowance.validate_assignment_allowances")
+# Grade (payroll/grade.py): Current Grade and Grade Total worked out from Base,
+# Gov Increments and Opening Grade; the structures' Basic row adds them.
+_add_doc_event("Salary Structure Assignment", "validate", "avinashgroup_app.payroll.grade.set_grade")
 
 # Maternity is for mothers, paternity for fathers — checked when the leave is
 # allocated and again when it is applied for.
