@@ -44,6 +44,9 @@ app_include_js = [
     "/assets/avinashgroup_app/js/fiscal_year_cache.js?v=1.0",
     # Shared cell renderers for the HR/payroll reports (stacked employee cell).
     "/assets/avinashgroup_app/js/hr_report_common.js?v=1.0",
+    # A report that replaces Export (Purchase Register, Party Ledger, ...) must not
+    # leave it on the shared report screen for the next report opened in the tab.
+    "/assets/avinashgroup_app/js/report_export_reset.js?v=1.0",
     "/assets/avinashgroup_app/js/approval_workflow_common.js?v=1.0",
     "/assets/avinashgroup_app/js/purchase_taxes_common.js?v=3.3",
     # Buying amounts (line amount, VAT / TDS / excise, header-discount shares) rounded
