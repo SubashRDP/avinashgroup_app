@@ -53,3 +53,37 @@ frappe.ui.form.on("Assignment Allowance", {
 		});
 	},
 });
+
+// Gov Increments table (payroll/grade.py): a new row starts on the assignment's
+// From Date; change it for an increment that starts later. The server fills the
+// Fiscal Year and adds the rows dated on or before From Date into the total.
+frappe.ui.form.on("Salary Structure Assignment", {
+	custom_gov_increment_rows_add(frm, cdt, cdn) {
+		if (frm.doc.from_date) frappe.model.set_value(cdt, cdn, "from_date", frm.doc.from_date);
+	},
+});
+
+// New fiscal year (payroll/grade.py): a new assignment whose From Date is past
+// the previous assignment's fiscal year opens at last year's opening + current
+// grade. Filled here as soon as Employee / From Date are set so HR sees it and
+// can change it; a figure HR typed (anything but blank or last year's copied
+// opening) is left alone. The server applies the same rule on first save.
+function agp_fill_new_year_opening(frm) {
+	if (!frm.is_new() || !frm.doc.employee || !frm.doc.from_date) return;
+	frappe.call({
+		method: "avinashgroup_app.payroll.grade.get_new_year_opening",
+		args: { employee: frm.doc.employee, from_date: frm.doc.from_date },
+		callback(r) {
+			if (!r.message) return;
+			const current = flt(frm.doc.custom_opening_grade, 2);
+			const copied = (r.message.previous_openings || []).map((v) => flt(v, 2));
+			if (current && !copied.includes(current)) return;
+			frm.set_value("custom_opening_grade", r.message.opening);
+		},
+	});
+}
+
+frappe.ui.form.on("Salary Structure Assignment", {
+	employee: agp_fill_new_year_opening,
+	from_date: agp_fill_new_year_opening,
+});

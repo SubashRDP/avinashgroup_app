@@ -26,9 +26,10 @@ Cells: an allowance left blank or 0 is not given — on the assignment no row
 means not paid. A column whose rate is worked out from basic (overtime) takes
 Yes / No. SSF Applicable blank means Yes.
 
-Grade (payroll/grade.py): Gov Increments and Opening Grade; the current grade is
-worked out on the assignment. Optional columns: a file without them keeps each person's
-current values, so a template downloaded before they existed wipes no grade.
+Grade (payroll/grade.py): Opening Grade, an optional column — a file without it
+keeps each person's current value. The current grade is worked out on the
+assignment. Gov increments are not a column: the new assignment copies the
+person's Gov Increment rows from the assignment in force on From Date.
 
 Deliberately narrow: this does not change anyone's pay mid-year with arrears
 or raise a structure's rate list — that is Salary Revision, which also keeps
@@ -45,7 +46,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate, strip_html
 
 from avinashgroup_app.payroll.allowance import NOT_ON_ASSIGNMENT, rate_is_computed, unit_for
-from avinashgroup_app.payroll.grade import carried
+from avinashgroup_app.payroll.grade import carried, copy_increments
 from avinashgroup_app.payroll.year_rollover import tax_slab_for
 
 SHEET = "Assignments"
@@ -57,8 +58,8 @@ EMPLOYEE, NAME, STRUCTURE, BASE, INITIAL_BASIC, SSF = (
 	"Initial Basic",
 	"SSF Applicable",
 )
-GOV_INCREMENTS, OPENING_GRADE = "Gov Increments", "Opening Grade"
-FIXED_COLUMNS = (EMPLOYEE, NAME, STRUCTURE, BASE, INITIAL_BASIC, SSF, GOV_INCREMENTS, OPENING_GRADE)
+OPENING_GRADE = "Opening Grade"
+FIXED_COLUMNS = (EMPLOYEE, NAME, STRUCTURE, BASE, INITIAL_BASIC, SSF, OPENING_GRADE)
 YES = ("yes", "y", "1", "true")
 NO = ("no", "n", "0", "false")
 
@@ -193,21 +194,17 @@ class SalaryAssignmentUpload(Document):
 			frappe.db.get_value(
 				"Salary Structure Assignment",
 				{"employee": employee, "docstatus": 1, "from_date": ["<=", getdate(self.from_date)]},
-				["custom_gov_increments", "custom_opening_grade"],
+				["custom_opening_grade"],
 				as_dict=True,
 				order_by="from_date desc",
 			)
 		)
-		grade = {
-			"gov_increments": flt(current["custom_gov_increments"]),
-			"opening_grade": flt(current["custom_opening_grade"]),
-		}
-		for column, field in ((GOV_INCREMENTS, "gov_increments"), (OPENING_GRADE, "opening_grade")):
-			if column in fixed:
-				value, ok = number(cells.get(fixed[column]))
-				if not ok:
-					problems.append(_("{0} is not a number").format(column))
-				grade[field] = value
+		grade = {"opening_grade": flt(current["custom_opening_grade"])}
+		if OPENING_GRADE in fixed:
+			value, ok = number(cells.get(fixed[OPENING_GRADE]))
+			if not ok:
+				problems.append(_("{0} is not a number").format(OPENING_GRADE))
+			grade["opening_grade"] = value
 		return grade
 
 	def is_unchanged(self, row: dict, rates: dict) -> bool:
@@ -217,7 +214,7 @@ class SalaryAssignmentUpload(Document):
 			{"employee": row["employee"], "docstatus": 1, "from_date": ["<=", getdate(self.from_date)]},
 			[
 				"name", "salary_structure", "base", "custom_initial_basic", "custom_ssf_applicable",
-				"custom_gov_increments", "custom_opening_grade",
+				"custom_opening_grade",
 			],
 			as_dict=True,
 			order_by="from_date desc",
@@ -239,7 +236,6 @@ class SalaryAssignmentUpload(Document):
 			and flt(row["base"], 2) == flt(current.base, 2)
 			and flt(row["initial_basic"], 2) == flt(current.custom_initial_basic, 2)
 			and cint(row["ssf_applicable"]) == cint(current.custom_ssf_applicable)
-			and flt(row["gov_increments"], 2) == flt(current.custom_gov_increments, 2)
 			and flt(row["opening_grade"], 2) == flt(current.custom_opening_grade, 2)
 			and {a: flt(r, 2) for a, r in rates.items()} == current_rates
 		)
@@ -293,7 +289,7 @@ class SalaryAssignmentUpload(Document):
 		current = frappe.db.get_value(
 			"Salary Structure Assignment",
 			{"employee": row.employee, "docstatus": 1, "from_date": ["<=", getdate(self.from_date)]},
-			["variable", "payroll_payable_account"],
+			["name", "variable", "payroll_payable_account"],
 			as_dict=True,
 			order_by="from_date desc",
 		) or frappe._dict()
@@ -311,12 +307,12 @@ class SalaryAssignmentUpload(Document):
 				"payroll_payable_account": current.payroll_payable_account,
 				"custom_initial_basic": flt(row.initial_basic),
 				"custom_ssf_applicable": cint(row.ssf_applicable),
-				"custom_gov_increments": flt(row.gov_increments),
 				"custom_opening_grade": flt(row.opening_grade),
 			}
 		)
 		for allowance, rate in rates_of(row).items():
 			doc.append("custom_allowances", {"allowance": allowance, "rate": rate})
+		copy_increments(current.get("name"), doc)  # Gov Increment rows of the assignment in force
 		return doc
 
 
@@ -389,13 +385,13 @@ def template_row(employee, from_date, default_structure, allowances) -> list:
 		{"employee": employee.name, "docstatus": 1, "from_date": ["<=", getdate(from_date)]},
 		[
 			"name", "salary_structure", "base", "custom_initial_basic", "custom_ssf_applicable",
-			"custom_gov_increments", "custom_opening_grade",
+			"custom_opening_grade",
 		],
 		as_dict=True,
 		order_by="from_date desc",
 	)
 	if not current:
-		return [employee.name, employee.employee_name, default_structure or "", None, None, "Yes", None, None]
+		return [employee.name, employee.employee_name, default_structure or "", None, None, "Yes", None]
 	rates = dict(
 		frappe.get_all(
 			"Assignment Allowance",
@@ -419,7 +415,6 @@ def template_row(employee, from_date, default_structure, allowances) -> list:
 		flt(current.base),
 		flt(current.custom_initial_basic) or None,
 		"Yes" if cint(current.custom_ssf_applicable) else "No",
-		flt(current.custom_gov_increments) or None,
 		flt(current.custom_opening_grade) or None,
 		*cells,
 	]

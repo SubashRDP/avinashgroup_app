@@ -33,7 +33,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from avinashgroup_app.payroll.grade import carried, next_year_opening
+from avinashgroup_app.payroll.grade import carried, copy_increments, new_year_opening, next_year_opening
 
 
 def tax_slab_for(company, on_date):
@@ -85,7 +85,7 @@ def roll_salary_assignments(company, year_start):
 			[
 				"name", "salary_structure", "base", "variable", "currency", "payroll_payable_account",
 				"custom_initial_basic", "custom_ssf_applicable",
-				"custom_gov_increments", "custom_opening_grade", "custom_current_grade",
+				"custom_opening_grade", "custom_current_grade", "custom_gov_increments",
 			],
 			as_dict=True,
 			order_by="from_date desc",
@@ -114,7 +114,8 @@ def roll_salary_assignments(company, year_start):
 				# Grade: the new year opens at last year's opening + last year's
 				# current grade; the new current grade is worked out on validate.
 				**carried(current),
-				"custom_opening_grade": next_year_opening(current),
+				# last year's SSA with the most gov increments (grade.new_year_opening)
+				"custom_opening_grade": new_year_opening(employee, year_start)[0] or next_year_opening(current),
 			}
 		)
 		for row in frappe.get_all(
@@ -125,6 +126,7 @@ def roll_salary_assignments(company, year_start):
 			order_by="idx",
 		):
 			doc.append("custom_allowances", row)
+		copy_increments(current.name, doc)  # Gov Increment rows; the total is summed on validate
 		doc.flags.ignore_permissions = True
 		doc.insert()
 		doc.submit()

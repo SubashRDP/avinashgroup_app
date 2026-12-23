@@ -297,7 +297,8 @@ Validation on save: `validate_salary_component` (`allowance.py:368`, hooked `hoo
 | `base` (stock) | Monthly basic before gov increments and grade | formula Basic; Current Grade; `grade.full_basic` (base + gov increments + grade total), which `_hourly_basic` (OT, late fine), Dashain and encashment read |
 | `custom_initial_basic` | What HRA is a % of (NGI, NGN) | `fixed_allowance_amounts` |
 | `custom_ssf_applicable` | In the SSF | the SSF/SSFA formulas; slab row 1 condition (SST waiver) |
-| `custom_gov_increments` | The person's government increments (one amount) | formula Basic; Current Grade |
+| `custom_gov_increment_rows` (child **Gov Increment**: `from_date`, `fiscal_year` (filled from the date), `amount`) | One row per government increment | `grade.gov_increments_total`; copied to every new assignment (Duplicate, year rollover, Salary Revision, Salary Assignment Upload) |
+| `custom_gov_increments` (read only) | Gov Increments Total: the rows dated on or before the assignment's From Date, added up | formula Basic; Current Grade |
 | `custom_opening_grade` | Last year's opening + last year's current grade | Grade Total; `year_rollover` (next year's opening) |
 | `custom_current_grade` (read only) | (base + gov increments) / 30 / 2, cut to 2 decimals, always worked out | `grade.set_grade` on validate |
 | `custom_grade_total` (read only) | Opening + current grade | formula Basic |
@@ -408,7 +409,7 @@ The OT and late-fine rates were computed with the real code (`30000/31/8*1.5*4.5
 
 - **Formula:** structure row `base + custom_gov_increments + custom_grade_total`, `depends_on_payment_days` = 1 (was `base` until 2026-12-22; patch `add_grade_fields` changed every structure whose Basic was exactly `base`).
 - **Rate:** the assignment's `base` + gov increments + grade total.
-- **Grade** (`payroll/grade.py`, user rule 2026-12-22): current grade = (base + gov increments) / 30 / 2, cut (not rounded) to 2 decimals, automatic for everyone; opening grade = last year's opening + last year's current grade (carried by `year_rollover`); grade total = opening + current. Salary Revision and Salary Assignment Upload carry gov increments and opening grade over.
+- **Grade** (`payroll/grade.py`, user rule 2026-12-22): current grade = (base + gov increments) / 30 / 2, cut (not rounded) to 2 decimals, automatic for everyone; opening grade = last year's opening + last year's current grade — filled automatically on a new assignment whose From Date is past the previous assignment's fiscal year (and by `year_rollover`), editable: only a blank or a copied opening is replaced, and a saved assignment is never recalculated; "last year" = that year's assignment with the highest Gov Increments Total (latest on a tie); grade total = opening + current. Gov increments are a table (one row per increase, From Date + Amount; patch `add_gov_increment_table` moved the old single amount into one row); the total counts rows dated on or before the assignment's From Date. Salary Revision, Salary Assignment Upload and the year rollover copy the rows and carry the opening grade over.
 - **Code:** HRMS `add_structure_components` and `eval_condition_and_formula` (`hrms:…:1166`, `:1250`). The formula's eval scope is `get_data_for_eval` (`hrms:…:1217`): assignment fields, then the slip, then the **Employee's** fields (which win on a name clash), then component abbreviations.
 - **Proration:** BS payment days (§4.0).
 - **Example:** 28,548.39.

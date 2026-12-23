@@ -55,7 +55,7 @@ from avinashgroup_app.payroll.allowance import (
 	structure_rate,
 	unit_for,
 )
-from avinashgroup_app.payroll.grade import carried
+from avinashgroup_app.payroll.grade import carried, copy_increments
 from avinashgroup_app.payroll.special_payout import REGULAR_SLIPS
 from avinashgroup_app.payroll.year_rollover import tax_slab_for
 
@@ -376,6 +376,7 @@ class SalaryRevision(Document):
 		)
 		for allowance in rows.values():
 			doc.append("custom_allowances", allowance)
+		copy_increments(current.name if current else None, doc)  # Gov Increment rows
 		self.set_dearness(doc, row)
 		doc.flags.ignore_permissions = True
 		doc.insert()
