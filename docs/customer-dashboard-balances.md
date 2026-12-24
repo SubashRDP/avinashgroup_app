@@ -5,7 +5,7 @@ Customer form → **Dashboard** tab → **Stats**.
 | Shown | Figure |
 |---|---|
 | Annual Billing | ERPNext's own (submitted Sales Invoices this fiscal year) |
-| **Cylinder** | Record of Deposit Cylinders "1013" (313102) + Debtors (143101) + Advance from Customer (347959) |
+| **Cylinder** | Record of Deposit Cylinders "1013" (313102) |
 | **Gas** | Debtors (143101) + Advance from Customer (347959) |
 | Loyalty Points | ERPNext's own, only if any |
 

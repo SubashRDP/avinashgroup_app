@@ -9,7 +9,7 @@ nothing to the sales team.
 This replaces it with two figures per company (Annual Billing stays):
 
   Gas      = Debtors (143101) + Advance from Customer (347959)
-  Cylinder = Record of Deposit Cylinders "1013" (313102) + Gas
+  Cylinder = Record of Deposit Cylinders "1013" (313102)
 
 Called from hooks.py doc_events Customer.onload, after ERPNext's own
 Customer.onload has filled __onload.dashboard_info (one row per company).
@@ -69,7 +69,7 @@ def add_cylinder_and_gas(doc, method=None):
 		b = balances.get(row.get("company"), {})
 		gas = flt(b.get(DEBTORS_NO)) + flt(b.get(ADVANCE_NO))
 		row["gas_balance"] = gas
-		row["cylinder_balance"] = flt(b.get(CYLINDER_DEPOSIT_NO)) + gas
+		row["cylinder_balance"] = flt(b.get(CYLINDER_DEPOSIT_NO))
 
 
 def _balances_by_company(customer):
