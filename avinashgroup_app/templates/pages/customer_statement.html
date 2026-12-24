@@ -36,7 +36,6 @@ class CustomerStatement {
 
 		this.bind_company();
 		this.bind_customer_ms();
-		this.bind_print();
 		this.filter_customers_by_company();
 		this.apply_preselect();
 
@@ -278,33 +277,6 @@ class CustomerStatement {
 		});
 	}
 
-	// ── Download just the report (not the filters) as a Portrait PDF ─────
-	bind_print() {
-		var me = this;
-		// Delegated: the button is rebuilt on every render().
-		$("#cs-result").on("click", ".cs-download-btn", function () { me.download_pdf(); });
-	}
-
-	download_pdf() {
-		const company = this.selected_company();
-		const from_date = this.get_date("from");
-		const to_date = this.get_date("to");
-		if (!company || !from_date || !to_date) {
-			frappe.msgprint("Please select Company, From Date and To Date.");
-			return;
-		}
-		// Same filters the table uses. Server re-validates ownership and builds the PDF
-		// (Portrait, with page numbers) by reusing the Party Ledger PDF generator.
-		const params = $.param({
-			company: company,
-			customers: JSON.stringify(this.checked_customers()),
-			from_date: from_date,
-			to_date: to_date
-		});
-		const url = "/api/method/avinashgroup_app.templates.pages.customer_statement.download_pdf?" + params;
-		window.open(url, "_blank");
-	}
-
 	render(res) {
 		const $wrap = $("#cs-result");
 		$wrap.empty();
@@ -315,11 +287,6 @@ class CustomerStatement {
 			$wrap.append('<div class="cs-state">No transactions found for the selected filters.</div>');
 			return;
 		}
-
-		// Print bar — right-aligned, above the report. Lives outside .pl so it's
-		// never part of the printed output.
-		const $bar = $('<div class="cs-print-bar">').appendTo($wrap);
-		$('<button type="button" class="btn btn-default btn-sm cs-download-btn">').text("Download PDF").appendTo($bar);
 
 		this.render_summary(rows).appendTo($wrap);
 
@@ -587,11 +554,6 @@ body { background: var(--cs-paper); }
 .pl-scroll:focus-visible { outline: 2px solid var(--cs-navy-500); outline-offset: 2px; }
 .pl .nowrap { white-space: nowrap; }
 
-/* Print bar above the report */
-.cs-print-bar { display: flex; justify-content: flex-end; margin-top: 14px; }
-.cs .cs-download-btn { padding: 9px 20px; font-size: 14.5px; font-weight: 600; color: #fff; background: var(--cs-red-600); border: 1px solid var(--cs-red-600); border-radius: 10px; }
-.cs .cs-download-btn:hover { color: #fff; background: var(--cs-red-700); border-color: var(--cs-red-700); }
-
 @media (max-width: 1099px) {
 	.cs-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.cs-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -604,7 +566,6 @@ body { background: var(--cs-paper); }
 	.cs .ag-quick-date-btn { padding: 0 4px; }
 	.cs-ms-panel { width: 100%; }
 	.cs-ms-opt { white-space: normal; }
-	.cs .cs-download-btn { width: 100%; }
 	.pl-screen-header { display: block; padding: 13px 14px 11px; }
 	.pl-meta-bar { display: block; margin-top: 4px; }
 	.pl-meta-bar span { display: block; }

@@ -40,7 +40,6 @@ class SalesOrderAnalysis {
 		this.bind_period_mode();
 		this.setup_bs_dates();
 		this.bind_dates();
-		this.bind_print();
 		this.mount_quick_dates();
 
 		this.apply_period_mode();
@@ -326,35 +325,12 @@ class SalesOrderAnalysis {
 		});
 	}
 
-	bind_print() {
-		var me = this;
-		// Delegated: the button is rebuilt on every render().
-		$("#soa-result").on("click", ".soa-download-btn", function () { me.download_pdf(); });
-	}
-
-	download_pdf() {
-		if (!this.checked("company").length) {
-			frappe.msgprint("Please select at least one Company.");
-			return;
-		}
-		// Same filters the table uses. The server re-validates ownership before
-		// building the PDF, so the query string cannot widen the scope.
-		const url = "/api/method/avinashgroup_app.templates.pages.sales_order_analysis.download_pdf?"
-			+ $.param(this.report_args());
-		window.open(url, "_blank");
-	}
-
 	render(res) {
 		const $wrap = $("#soa-result");
 		$wrap.empty();
 
-		const $bar = $('<div class="soa-print-bar">').appendTo($wrap);
-		$('<button type="button" class="btn btn-default btn-sm soa-download-btn">')
-			.text("Download PDF").appendTo($bar);
-
 		// No Company/Customer/period header block on screen — the filter bar
-		// directly above already states all of it. The PDF still carries it,
-		// since a downloaded file travels away from those filters.
+		// directly above already states all of it.
 
 		const rows = res.rows || [];
 		if (!rows.length) {
@@ -591,17 +567,12 @@ body { background: var(--soa-paper); }
 .soa .pl .soa-row-closing:last-child td:first-child { border-bottom-left-radius: 13px; }
 .soa .pl .soa-row-closing:last-child td:last-child { border-bottom-right-radius: 13px; }
 
-.soa-print-bar { display: flex; justify-content: flex-end; margin-top: 14px; }
-.soa .soa-download-btn { padding: 9px 20px; font-size: 14.5px; font-weight: 600; color: #fff; background: var(--soa-red-600); border: 1px solid var(--soa-red-600); border-radius: 10px; }
-.soa .soa-download-btn:hover { color: #fff; background: var(--soa-red-700); border-color: var(--soa-red-700); }
-
 @container soa (max-width: 1040px) {
 	.soa-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
 	.soa-field, .soa-field--date { grid-column: span 1; }
 	.soa-field--period, .soa-field--quick, .soa-fy-col { grid-column: 1 / -1; }
 	.soa-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.soa-ms-opt { white-space: normal; }
-	.soa .soa-download-btn { width: 100%; }
 
 	/* Each order line becomes a card, so nothing scrolls sideways. */
 	.soa .pl table, .soa .pl tbody { display: block; }
