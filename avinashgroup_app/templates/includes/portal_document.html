@@ -74,6 +74,8 @@
 			{% if show_pay_button %}
 			<a class="ol-btn is-primary" id="pay-for-order" href="/api/method/erpnext.accounts.doctype.payment_request.payment_request.make_payment_request?dn={{ doc.name | urlencode }}&dt={{ doc.doctype | urlencode }}&submit_doc=1&order_type=Shopping%20Cart">{{ _("Pay", null, "Amount") }} {{ pay_amount }}</a>
 			{% endif %}
+			{# Print, PDF and Actions hidden for now. To bring them back, remove the "if false" wrapper. #}
+			{% if false %}
 			<a class="ol-btn" target="_blank" rel="noopener noreferrer" href="/printview?doctype={{ doc.doctype | urlencode }}&name={{ doc.name | urlencode }}&format={{ print_format | urlencode }}">{{ _("Print") }}</a>
 			<a class="ol-btn" href="/api/method/frappe.utils.print_format.download_pdf?doctype={{ doc.doctype | urlencode }}&name={{ doc.name | urlencode }}&format={{ print_format | urlencode }}">{{ _("PDF") }}</a>
 			<div class="dropdown">
@@ -84,6 +86,7 @@
 					{% if doc.doctype == "Sales Order" %}<a class="dropdown-item ag-cs-link" href="/customer_statement?order={{ doc.name | urlencode }}">{{ _("Customer Statement") }}</a>{% endif %}
 				</div>
 			</div>
+			{% endif %}
 		</div>
 	</header>
 
