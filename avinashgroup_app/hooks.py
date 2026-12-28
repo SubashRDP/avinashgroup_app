@@ -384,6 +384,10 @@ _add_doc_event("Vehicle", "after_insert", "avinashgroup_app.custom_code.vehicle_
 _add_doc_event("Account", "validate", "avinashgroup_app.custom_code.vehicle_account.fill_vehicles_when_ticked")
 _add_doc_event("Account", "validate", "avinashgroup_app.custom_code.vehicle_account.block_duplicate_vehicles")
 
+# Payment unlinked from an Expense Claim → the claim goes back to Unpaid.
+# See custom_code/expense_claim.py.
+_add_doc_event("Unreconcile Payment", "on_submit", "avinashgroup_app.custom_code.expense_claim.update_claims_after_unlink")
+
 for _event, _handler in attendance_events.items():
     _add_doc_event("Attendance", _event, _handler)
 # Leave approved for a day the person already punched on: HRMS updates an
