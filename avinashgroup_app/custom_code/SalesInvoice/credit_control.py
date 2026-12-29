@@ -112,6 +112,26 @@ def _advance_pool(customer):
           )
     """, (customer, CREDIT_ACCOUNT_NAMES))[0][0])
 
+    # Receipts reconciled against a journal, typically a bounced cheque matched
+    # to its bounce entry. The allocation leaves the receipt with nothing
+    # unallocated, so pe_advance above no longer sees it, while the journal's
+    # full debit is still in je_net. Net the two here, as the ledger does.
+    # Receipts allocated to invoices need no such step: they have already
+    # reduced that invoice's outstanding_amount.
+    je_net -= flt(frappe.db.sql("""
+        SELECT IFNULL(SUM(per.allocated_amount), 0)
+        FROM `tabPayment Entry` pe
+        INNER JOIN `tabPayment Entry Reference` per ON per.parent = pe.name
+        WHERE pe.party_type = 'Customer'
+          AND pe.party = %s
+          AND pe.docstatus = 1
+          AND pe.payment_type = 'Receive'
+          AND per.reference_doctype = 'Journal Entry'
+          AND pe.paid_from IN (
+              SELECT name FROM `tabAccount` WHERE account_name IN %s
+          )
+    """, (customer, CREDIT_ACCOUNT_NAMES))[0][0])
+
     je_credit = -je_net if je_net < 0 else 0.0
     je_debit = je_net if je_net > 0 else 0.0
 

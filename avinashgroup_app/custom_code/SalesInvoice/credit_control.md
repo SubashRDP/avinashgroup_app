@@ -113,6 +113,10 @@ WHERE je.docstatus = 1
 `reference_name = ''` restricts this to rows **not** pointed at a specific invoice —
 again, a referenced row's effect is already inside that invoice's outstanding amount.
 
+Receipts reconciled against a **Journal Entry** (a bounced cheque matched to its bounce
+entry) are then subtracted from this net. Such a receipt has no unallocated amount left,
+so 4a misses it, while the journal's debit is still counted here in full.
+
 `_advance_pool()` returns the breakdown, not a single figure, because the banner
 has to show where the money came from — an "advance 79,232,897" with no
 provenance is unauditable from the form:
