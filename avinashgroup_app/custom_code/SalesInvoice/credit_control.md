@@ -117,6 +117,10 @@ Receipts reconciled against a **Journal Entry** (a bounced cheque matched to its
 entry) are then subtracted from this net. Such a receipt has no unallocated amount left,
 so 4a misses it, while the journal's debit is still counted here in full.
 
+Receipts bounced through the earlier **Cheque Bounce** button have no journal: the
+reversal sits under the receipt's own voucher (remark `Cheque Bounce - ...`) and the
+receipt keeps its unallocated amount. Those reversals are taken off 4a.
+
 `_advance_pool()` returns the breakdown, not a single figure, because the banner
 has to show where the money came from — an "advance 79,232,897" with no
 provenance is unauditable from the form:
@@ -147,17 +151,17 @@ bill for it to be counted as, so it can only be added to the money total.
 
 ## 5. FIFO application
 
-Unpaid invoices are fetched oldest-first:
+Unpaid invoices are taken oldest-first (`posting_date`, then `name`): submitted, not a
+return, not an internal customer, and still owing more than 0.01.
 
-```sql
-WHERE customer = %s AND docstatus = 1
-  AND outstanding_amount > 0.01
-  AND is_return = 0 AND is_internal_customer = 0
-  AND name != %s
-ORDER BY posting_date ASC, name ASC
-```
+What a bill still owes is summed from **Payment Ledger Entry** (`delinked = 0`, against
+that invoice), not read from `Sales Invoice.outstanding_amount`. The field is a stored
+copy and can go stale: 100 GEPL bills of 28 customers read Paid while the ledger still has
+them open, after `GEPL-JE-83/84-00047` was cancelled and unreconciled at the same moment
+on 2026-09-28. Every other open bill agreed between the two when this was changed
+(2026-12-30).
 
-The `name != %s` exclusion is defensive — the current document is a draft
+Leaving out the invoice being saved is defensive — the current document is a draft
 (`docstatus = 0`) and would not match the filter anyway.
 
 The walk happens **in SQL** (`_unpaid_after_advance`), not in Python. A running

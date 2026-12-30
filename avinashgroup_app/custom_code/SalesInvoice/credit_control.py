@@ -132,6 +132,29 @@ def _advance_pool(customer):
           )
     """, (customer, CREDIT_ACCOUNT_NAMES))[0][0])
 
+    # Receipts bounced through the earlier "Cheque Bounce" button
+    # (custom_code/payment_entry/cheque_bounce.py). It posted the reversal under
+    # the receipt's own voucher and left unallocated_amount untouched, so
+    # pe_advance above still counts money the bank returned. Rows against an
+    # invoice are left out: they re-opened that invoice's outstanding_amount.
+    advance -= flt(frappe.db.sql("""
+        SELECT IFNULL(SUM(debit - credit), 0)
+        FROM `tabGL Entry`
+        WHERE party_type = 'Customer'
+          AND party = %s
+          AND voucher_type = 'Payment Entry'
+          AND is_cancelled = 0
+          AND remarks LIKE %s
+          AND IFNULL(against_voucher_type, '') != 'Sales Invoice'
+          AND account IN (
+              SELECT name FROM `tabAccount` WHERE account_name IN %s
+          )
+    """, (customer, "Cheque Bounce -%", CREDIT_ACCOUNT_NAMES))[0][0])
+    if advance < 0:
+        # The bounced receipt had since been allocated: what is left is debt.
+        je_net -= advance
+        advance = 0.0
+
     je_credit = -je_net if je_net < 0 else 0.0
     je_debit = je_net if je_net > 0 else 0.0
 
@@ -159,6 +182,11 @@ def _unpaid_after_advance(customer, advance, exclude_invoice=None):
     This is the same walk validate_sales_invoice used to do in Python, moved
     into SQL so no invoice rows cross the wire — a customer with thousands of
     open bills costs the same as one with three.
+
+    What each bill still owes is summed from the Payment Ledger, not read from
+    Sales Invoice.outstanding_amount. That field is a stored copy and can go
+    stale: 100 GEPL bills read Paid while the ledger still has them open, after
+    GEPL-JE-83/84-00047 was cancelled and unreconciled at the same moment.
 
     `gross_outstanding` is the pre-advance total over every unpaid bill. It is
     what lets the caller work out how much advance is LEFT once the bills are
@@ -231,15 +259,26 @@ def _unpaid_after_advance(customer, advance, exclude_invoice=None):
                      THEN CONCAT(posting_date, '|', name) END) AS oldest_key,
             IFNULL(SUM(outstanding_amount), 0) AS gross_outstanding
         FROM (
-            SELECT name, posting_date, outstanding_amount,
-                   SUM(outstanding_amount) OVER (ORDER BY posting_date, name) AS cum
-            FROM `tabSales Invoice`
-            WHERE customer = %(customer)s
-              AND docstatus = 1
-              AND outstanding_amount > 0.01
-              AND is_return = 0
-              AND is_internal_customer = 0
-              AND name != %(exclude)s
+            SELECT si.name, si.posting_date, ple.outstanding_amount,
+                   SUM(ple.outstanding_amount)
+                       OVER (ORDER BY si.posting_date, si.name) AS cum
+            FROM (
+                SELECT against_voucher_no,
+                       SUM(amount_in_account_currency) AS outstanding_amount
+                FROM `tabPayment Ledger Entry`
+                WHERE party_type = 'Customer'
+                  AND party = %(customer)s
+                  AND against_voucher_type = 'Sales Invoice'
+                  AND delinked = 0
+                GROUP BY against_voucher_no
+                HAVING SUM(amount_in_account_currency) > 0.01
+            ) ple
+            INNER JOIN `tabSales Invoice` si ON si.name = ple.against_voucher_no
+            WHERE si.customer = %(customer)s
+              AND si.docstatus = 1
+              AND si.is_return = 0
+              AND si.is_internal_customer = 0
+              AND si.name != %(exclude)s
         ) unpaid
     """, {
         "customer": customer,
